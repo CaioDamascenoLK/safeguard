@@ -327,7 +327,7 @@ class MainActivity : Activity() {
                 isChecked = url in enabled
                 thumbTintList = ColorStateList.valueOf(if (isChecked) C.ACCENT else C.MUTED)
                 setOnCheckedChangeListener { v, checked ->
-                    v.thumbTintList = ColorStateList.valueOf(if (checked) C.ACCENT else C.MUTED)
+                    (v as Switch).thumbTintList = ColorStateList.valueOf(if (checked) C.ACCENT else C.MUTED)
                     Prefs.setEnabled(this@MainActivity, url, checked)
                     Engine.rebuildMatcher(this@MainActivity)
                 }
