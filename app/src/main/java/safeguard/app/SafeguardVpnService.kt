@@ -7,21 +7,29 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.system.ErrnoException
+import android.system.Os
+import android.system.OsConstants
+import android.system.StructPollfd
 import android.util.Log
 import safeguard.app.Prefs.wantRunning
 import safeguard.core.Decision
 import safeguard.core.LogEntry
+import safeguard.core.UpstreamSelector
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
-import java.util.concurrent.ExecutorService
-import java.util.concurrent.Executors
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 /**
  * VPN local que só captura o tráfego de DNS: o celular acha que o DNS é 10.111.222.1,
@@ -51,10 +59,8 @@ class SafeguardVpnService : VpnService() {
         }
     }
 
-    private var tun: ParcelFileDescriptor? = null
-    private var reader: Thread? = null
-    private var pool: ExecutorService? = null
-    private val upstream: InetAddress by lazy { InetAddress.getByName(Prefs.UPSTREAM_DNS) }
+    private var session: Session? = null
+    private val selector = UpstreamSelector(Prefs.UPSTREAM_DNS)
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
@@ -65,8 +71,15 @@ class SafeguardVpnService : VpnService() {
         }
         // Reinício pelo sistema (intent nulo) só se o usuário ainda quer ligado.
         if (intent == null && !wantRunning) { stopSelf(); return START_NOT_STICKY }
-        goForeground()
-        if (tun == null && !setup()) {
+        try {
+            goForeground()
+        } catch (e: Exception) {
+            // Android 12+ pode recusar serviço em primeiro plano vindo de segundo plano.
+            Log.w(TAG, "startForeground", e)
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        if (session == null && !setup()) {
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY
@@ -88,64 +101,150 @@ class SafeguardVpnService : VpnService() {
 
         val fd = try { builder.establish() } catch (e: Exception) { Log.e(TAG, "establish", e); null }
             ?: return false
-        tun = fd
-        val workers = Executors.newFixedThreadPool(4)
-        pool = workers
-        val output = FileOutputStream(fd.fileDescriptor)
-        reader = Thread({ readLoop(FileInputStream(fd.fileDescriptor), output, workers) }, "safeguard-tun").also { it.start() }
+        session = try { Session(fd).also { it.start() } } catch (e: Exception) {
+            Log.e(TAG, "session", e)
+            try { fd.close() } catch (_: IOException) {}
+            return false
+        }
         Engine.setRunning(true)
         SafeguardTile.refresh(this)
         return true
     }
 
-    private fun readLoop(input: FileInputStream, output: FileOutputStream, workers: ExecutorService) {
-        val buf = ByteArray(32767)
-        while (!Thread.currentThread().isInterrupted) {
-            val n = try { input.read(buf) } catch (_: IOException) { break }
-            if (n < 0) break
-            if (n == 0) continue
-            when (val d = Engine.filter.handle(buf, n)) {
-                is Decision.Reply -> {
-                    write(output, d.packet)
-                    Engine.log.add(LogEntry(System.currentTimeMillis(), d.domain, true))
+    /**
+     * Uma "ligada" do bloqueio. A thread leitora é dona do tun: só ela fecha o descritor,
+     * e acorda pelo pipe [wakeW] quando a sessão é encerrada (read() bloqueado não acorda sozinho).
+     */
+    private inner class Session(private val tun: ParcelFileDescriptor) {
+        @Volatile var stopped = false
+            private set
+        private val wake = Os.pipe()
+        private val output = FileOutputStream(tun.fileDescriptor)
+        // Fila limitada: se o DNS de verdade estiver lento, as consultas mais antigas são descartadas.
+        private val workers = ThreadPoolExecutor(
+            4, 4, 30, TimeUnit.SECONDS, ArrayBlockingQueue(64), ThreadPoolExecutor.DiscardOldestPolicy(),
+        )
+        private val reader = Thread({ readLoop() }, "safeguard-tun")
+
+        fun start() = reader.start()
+
+        fun stop() {
+            if (stopped) return
+            stopped = true
+            workers.shutdownNow()
+            try { Os.write(wake[1], byteArrayOf(1), 0, 1) } catch (_: Exception) {}
+        }
+
+        private fun readLoop() {
+            val buf = ByteArray(32767)
+            val input = FileInputStream(tun.fileDescriptor)
+            try {
+                while (!stopped) {
+                    val fds = arrayOf(
+                        StructPollfd().apply { fd = tun.fileDescriptor; events = OsConstants.POLLIN.toShort() },
+                        StructPollfd().apply { fd = wake[0]; events = OsConstants.POLLIN.toShort() },
+                    )
+                    try {
+                        Os.poll(fds, -1)
+                    } catch (e: ErrnoException) {
+                        if (e.errno == OsConstants.EINTR) continue else break
+                    }
+                    if (stopped || fds[1].revents.toInt() != 0) break
+                    if (fds[0].revents.toInt() and OsConstants.POLLIN == 0) {
+                        if (fds[0].revents.toInt() != 0) break // erro ou tun fechado
+                        continue
+                    }
+                    val n = try { input.read(buf) } catch (_: IOException) { break }
+                    if (n < 0) break
+                    if (n == 0 || stopped) continue
+                    when (val d = Engine.filter.handle(buf, n)) {
+                        is Decision.Reply -> {
+                            write(d.packet)
+                            Engine.log.add(LogEntry(System.currentTimeMillis(), d.domain, true))
+                        }
+                        is Decision.Forward -> {
+                            val created = System.currentTimeMillis()
+                            try { workers.execute { forward(d, created) } } catch (_: Exception) {}
+                        }
+                        Decision.Ignore -> {}
+                    }
                 }
-                is Decision.Forward -> try {
-                    workers.execute { forward(d, output) }
-                } catch (_: Exception) { break } // pool já desligado
-                Decision.Ignore -> {}
+            } finally {
+                stopped = true
+                workers.shutdownNow()
+                try { tun.close() } catch (_: IOException) {}
+                try { Os.close(wake[0]) } catch (_: Exception) {}
+                try { Os.close(wake[1]) } catch (_: Exception) {}
             }
         }
-    }
 
-    private fun forward(d: Decision.Forward, output: FileOutputStream) {
-        try {
+        private fun forward(d: Decision.Forward, createdMs: Long) {
+            if (stopped || UpstreamSelector.isStale(createdMs, System.currentTimeMillis())) return
+            val system = systemDnsServers()
+            var server = selector.choose(System.currentTimeMillis(), system)
+            var reply = ask(server, d.query.payload)
+            if (reply == null) {
+                selector.reportTimeout(server, System.currentTimeMillis())
+                val alt = selector.alternative(server, system)
+                if (alt != null && !stopped && !UpstreamSelector.isStale(createdMs, System.currentTimeMillis())) {
+                    server = alt
+                    reply = ask(server, d.query.payload)
+                }
+            }
+            if (reply == null) return
+            selector.reportSuccess(server)
+            write(Engine.filter.wrapUpstreamReply(d.query, reply))
+            if (d.domain.isNotEmpty()) Engine.log.add(LogEntry(System.currentTimeMillis(), d.domain, false))
+        }
+
+        /** Pergunta a [server]; devolve a resposta ou null se não veio em 2,5 s. */
+        private fun ask(server: String, query: ByteArray): ByteArray? = try {
             DatagramSocket().use { s ->
                 protect(s)
-                s.soTimeout = 5000
-                val q = d.query.payload
-                s.send(DatagramPacket(q, q.size, upstream, 53))
-                val rb = ByteArray(4096)
+                s.soTimeout = 2500
+                val addr = InetAddress.getByName(server)
+                s.connect(addr, 53) // só aceita resposta desse servidor
+                s.send(DatagramPacket(query, query.size))
+                val rb = ByteArray(8192)
                 val rp = DatagramPacket(rb, rb.size)
-                s.receive(rp)
-                write(output, Engine.filter.wrapUpstreamReply(d.query, rb.copyOf(rp.length)))
+                while (true) {
+                    s.receive(rp)
+                    // Confere o ID da consulta pra não entregar resposta trocada.
+                    if (rp.length >= 2 && rb[0] == query[0] && rb[1] == query[1]) break
+                }
+                rb.copyOf(rp.length)
             }
-            if (d.domain.isNotEmpty()) Engine.log.add(LogEntry(System.currentTimeMillis(), d.domain, false))
         } catch (e: Exception) {
-            Log.d(TAG, "forward ${d.domain}: ${e.message}")
+            Log.d(TAG, "ask $server: ${e.message}")
+            null
+        }
+
+        private fun write(packet: ByteArray) {
+            if (stopped) return
+            try { synchronized(output) { if (!stopped) output.write(packet) } } catch (_: IOException) {}
         }
     }
 
-    private fun write(output: FileOutputStream, packet: ByteArray) {
-        try { synchronized(output) { output.write(packet) } } catch (_: IOException) {}
+    /** Servidores DNS da rede de verdade (Wi-Fi ou dados), ignorando a própria VPN. */
+    private fun systemDnsServers(): List<String> = try {
+        val cm = getSystemService(ConnectivityManager::class.java)
+        cm.allNetworks.asSequence()
+            .filter { n ->
+                val caps = cm.getNetworkCapabilities(n)
+                caps != null && !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
+                    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            }
+            .flatMap { n -> cm.getLinkProperties(n)?.dnsServers.orEmpty().asSequence() }
+            .mapNotNull { it.hostAddress }
+            .distinct()
+            .toList()
+    } catch (_: Exception) {
+        emptyList()
     }
 
     private fun shutdown() {
-        reader?.interrupt()
-        reader = null
-        pool?.shutdownNow()
-        pool = null
-        try { tun?.close() } catch (_: IOException) {}
-        tun = null
+        session?.stop()
+        session = null
         Engine.setRunning(false)
         SafeguardTile.refresh(this)
     }

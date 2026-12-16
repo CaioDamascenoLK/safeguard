@@ -15,7 +15,7 @@ Dica: adicione o bloco **Safeguard** nas Configurações rápidas (a cortina de 
 
 ## Como funciona
 
-O Safeguard cria uma VPN local que só enxerga as consultas de DNS (o "catálogo" que transforma nomes de sites em endereços). Quando um app tenta falar com um servidor de anúncios, o Safeguard responde "não existe" na hora. Todo o resto vai normalmente pro DNS da Cloudflare (`1.1.1.1`).
+O Safeguard cria uma VPN local que só enxerga as consultas de DNS (o "catálogo" que transforma nomes de sites em endereços). Quando um app tenta falar com um servidor de anúncios, o Safeguard responde "não existe" na hora. Todo o resto vai normalmente pro DNS da Cloudflare (`1.1.1.1`). Se a rede bloquear esse DNS (Wi-Fi de escola, portal de login), o Safeguard passa a usar o DNS da própria rede sozinho.
 
 - O resto da sua internet **não passa** pelo app, então ele é leve e não deixa a conexão mais lenta.
 - Nada é enviado pra servidor nenhum: o filtro roda todo no celular.
@@ -40,4 +40,4 @@ O Safeguard cria uma VPN local que só enxerga as consultas de DNS (o "catálogo
 - `app/`: o app Android.
 - Todo push compila o APK no GitHub Actions; pushes na `main` publicam uma Release.
 
-A chave em `app/safeguard-debug.keystore` é só pra uso pessoal (faz as atualizações instalarem por cima). Não use para publicar em loja.
+A chave em `app/safeguard-debug.keystore` é pública (faz as atualizações instalarem por cima). Por isso, só instale APKs do Safeguard baixados da aba Releases deste repositório. Não use essa chave para publicar em loja.
