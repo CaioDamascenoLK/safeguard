@@ -369,7 +369,8 @@ class MainActivity : Activity() {
 
     private fun prettyName(url: String): String = when {
         "StevenBlack" in url -> "StevenBlack (anúncios + malware)"
-        "AdGuardSDNSFilter" in url -> "AdGuard DNS (anúncios + rastreadores)"
+        url == Prefs.HAGEZI_PRO -> "HaGeZi Pro (anúncios + rastreadores)"
+        url == Prefs.HAGEZI_TIF_MINI -> "HaGeZi TIF Mini (golpes, phishing e malware)"
         else -> url.removePrefix("https://").removePrefix("http://")
     }
 

@@ -19,7 +19,11 @@ O Safeguard cria uma VPN local que só enxerga as consultas de DNS (o "catálogo
 
 - O resto da sua internet **não passa** pelo app, então ele é leve e não deixa a conexão mais lenta.
 - Nada é enviado pra servidor nenhum: o filtro roda todo no celular.
-- As listas de bloqueio ([StevenBlack](https://github.com/StevenBlack/hosts) e [AdGuard DNS](https://github.com/AdguardTeam/AdGuardSDNSFilter)) se atualizam sozinhas uma vez por dia. Se o download falhar, ele continua usando a última versão boa.
+- As listas de bloqueio se atualizam sozinhas uma vez por dia. Vêm prontas:
+  - [StevenBlack](https://github.com/StevenBlack/hosts): anúncios e malware (ligada).
+  - [HaGeZi Pro](https://github.com/hagezi/dns-blocklists): anúncios e rastreadores (ligada).
+  - [HaGeZi TIF Mini](https://github.com/hagezi/dns-blocklists): golpes, phishing e malware (desligada, ligue na aba Listas se quiser).
+- Se o download de uma lista falhar, ele continua usando a última versão boa.
 
 ## Telas
 

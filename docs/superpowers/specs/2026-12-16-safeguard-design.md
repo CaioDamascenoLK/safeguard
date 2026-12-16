@@ -33,7 +33,7 @@ dentro de apps (anúncios em tela cheia e banners de redes como AdMob, AppLovin 
 - Para cada consulta DNS: se o domínio (ou um domínio pai) está na lista de bloqueio e não está na
   lista de liberados, responde com 0.0.0.0 / NXDOMAIN; senão, encaminha pro DNS real
   (padrão: 1.1.1.1) e devolve a resposta.
-- Listas de bloqueio: StevenBlack hosts e AdGuard DNS filter, baixadas e atualizadas uma vez por dia;
+- Listas de bloqueio: StevenBlack hosts e HaGeZi Pro (mais HaGeZi TIF Mini desligada por padrão), baixadas e atualizadas uma vez por dia;
   o usuário pode adicionar URLs próprias. Se o download falha, mantém a última lista boa.
 
 ## Telas

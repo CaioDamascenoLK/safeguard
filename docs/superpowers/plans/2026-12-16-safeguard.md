@@ -17,7 +17,7 @@
 - Endereço do tun: `10.111.222.2/32`. MTU 1500.
 - Bloqueado: tipo A → `0.0.0.0`, tipo AAAA → `::`, demais tipos → NXDOMAIN (rcode 3). TTL 60.
 - Download de lista que falha nunca apaga a última lista boa.
-- Listas padrão: `https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts` e `https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt`.
+- Listas padrão: `https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts` e `https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/adblock/pro.txt` (HaGeZi Pro; a do AdGuard foi trocada em 2026-12-16) e, desligada por padrão, `.../adblock/tif.mini.txt`.
 - Atualização automática a cada 24 h.
 - O README e textos do app não citam nenhum app específico de terceiros como alvo.
 - `core` compila e testa sem o Android SDK: `tools/test-core.sh` usa o compilador Kotlin embutido no Gradle local (o ambiente de build não alcança Maven/Google).

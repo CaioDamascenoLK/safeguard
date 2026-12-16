@@ -4,10 +4,15 @@ import android.content.Context
 
 /** Configurações simples guardadas em SharedPreferences. */
 object Prefs {
-    val DEFAULT_LISTS = listOf(
-        "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts",
-        "https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt",
-    )
+    const val STEVENBLACK = "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts"
+    const val HAGEZI_PRO = "https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/adblock/pro.txt"
+    const val HAGEZI_TIF_MINI = "https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/adblock/tif.mini.txt"
+    /** Lista padrão da versão 1.0.4, trocada pelo HaGeZi Pro. */
+    private const val OLD_ADGUARD = "https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt"
+
+    val DEFAULT_LISTS = listOf(STEVENBLACK, HAGEZI_PRO, HAGEZI_TIF_MINI)
+    /** Listas que vêm desligadas até o usuário ligar. */
+    private val DEFAULT_OFF = setOf(HAGEZI_TIF_MINI)
     const val UPSTREAM_DNS = "1.1.1.1"
 
     private fun sp(ctx: Context) = ctx.getSharedPreferences("safeguard", Context.MODE_PRIVATE)
@@ -16,6 +21,8 @@ object Prefs {
     fun allLists(ctx: Context): List<String> {
         val saved = sp(ctx).getString("lists", null) ?: return DEFAULT_LISTS
         return saved.split('\n').filter { it.isNotBlank() }
+            .map { if (it == OLD_ADGUARD) HAGEZI_PRO else it }
+            .distinct()
     }
 
     fun enabledLists(ctx: Context): List<String> {
@@ -23,8 +30,10 @@ object Prefs {
         return allLists(ctx).filter { it !in off }
     }
 
-    private fun disabled(ctx: Context): Set<String> =
-        sp(ctx).getString("disabled", "")!!.split('\n').filter { it.isNotBlank() }.toSet()
+    private fun disabled(ctx: Context): Set<String> {
+        val saved = sp(ctx).getString("disabled", null) ?: return DEFAULT_OFF
+        return saved.split('\n').filter { it.isNotBlank() }.toSet()
+    }
 
     fun setEnabled(ctx: Context, url: String, enabled: Boolean) {
         val off = disabled(ctx).toMutableSet()
