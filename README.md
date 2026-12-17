@@ -27,13 +27,20 @@ O Safeguard cria uma VPN local que só enxerga as consultas de DNS (o "catálogo
 
 ## Visual
 
-Tema de terminal hacker: cada tela é uma janela de sistema antigo, tudo em fonte monoespaçada e verde. O escudo da tela Início é uma matriz de pontos que respira quando o bloqueio está ligado, e no Registro uma caveira de pontos dá risada a cada anúncio barrado. Em Ajustes dá pra ligar um efeito de monitor antigo (linhas de CRT).
+Interface escura e moderna, com animações. O escudo da tela Início é uma matriz de pontos que respira quando o bloqueio está ligado, e no Registro uma caveira de pontos dá risada a cada anúncio barrado.
+
+## Aprende sozinho
+
+- **Catálogo:** as listas recomendadas vêm de `catalog/catalog.txt` deste repositório. Todo Safeguard lê esse arquivo uma vez por dia, então dá pra trocar ou adicionar listas sem soltar versão nova. Junto vêm `catalog/extra.txt` (bloqueios extras) e `catalog/allow.txt` (exceções que nunca são bloqueadas).
+- **Aprendizado no celular:** cada domínio que passa ganha uma nota de "cara de anúncio" pelo nome e pelo contexto. Nota alta é bloqueada sozinha ("aprendido"), nota média vira sugestão na aba **Sugestões**. Se um app começa a insistir num domínio aprendido (sinal de que algo quebrou), o Safeguard desfaz o bloqueio sozinho e não aprende ele de novo. Domínios bloqueados que parecem ser do próprio app aparecem como sugestão de liberar.
+- **Atualização automática:** uma vez por dia ele confere as Releases e instala a versão nova. Na primeira vez o Android pede pra permitir "instalar desta fonte"; depois, no Android 12+, costuma atualizar sem perguntar.
 
 ## Telas
 
+- **Sugestões:** o que o Safeguard aprendeu, com um toque pra desfazer, bloquear ou liberar.
 - **Início:** liga e desliga, mostra quantos anúncios foram bloqueados hoje e tem o botão **Pausar 5 min** pra quando algo quebrar e você só quiser usar rapidinho.
 - **Registro:** cada domínio consultado, com o app que fez a consulta (Android 10+). Toque numa linha pra liberar o domínio, bloquear ou tirar aquele app do filtro.
-- **Apps:** marque apps pra passarem por fora do Safeguard (bom pra app de banco ou jogo que trava sem anúncio).
+- **Apps fora do filtro** (em Ajustes): marque apps pra passarem por fora do Safeguard (bom pra app de banco ou jogo que trava sem anúncio).
 - **Números:** gráfico dos bloqueios dos últimos 14 dias, os domínios mais bloqueados e os apps que mais tentaram mostrar anúncio hoje.
 - **Ajustes:** escolha do DNS, ligar junto com o celular, listas de bloqueio, suas regras e busca de versão nova.
 
