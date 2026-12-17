@@ -34,10 +34,15 @@ object Prefs {
         }
         // Migração do formato antigo ("disabled").
         val m = HashMap<String, Boolean>()
+        // Quem tinha removido uma lista padrão continua sem ela (agora como "desligada").
+        p.getString("lists", null)?.let { raw ->
+            val had = lines(raw).map { if (it == OLD_ADGUARD) HAGEZI_PRO else it }.toSet()
+            for (d in listOf(STEVENBLACK, HAGEZI_PRO, HAGEZI_TIF_MINI)) if (d !in had) m[d] = false
+        }
         p.getString("disabled", null)?.let { raw ->
             val off = lines(raw).toSet()
             off.forEach { m[it] = false }
-            if (HAGEZI_TIF_MINI !in off) m[HAGEZI_TIF_MINI] = true
+            if (HAGEZI_TIF_MINI !in off && m[HAGEZI_TIF_MINI] != false) m[HAGEZI_TIF_MINI] = true
         }
         saveOverrides(ctx, m)
         return m
@@ -139,4 +144,13 @@ object Prefs {
     var Context.latestApkUrl: String
         get() = sp(this).getString("latestApkUrl", "") ?: ""
         set(v) { sp(this).edit().putString("latestApkUrl", v).apply() }
+
+    /** Versão cuja instalação falhou (não tenta de novo até sair outra). */
+    var Context.failedTag: String
+        get() = sp(this).getString("failedTag", "") ?: ""
+        set(v) { sp(this).edit().putString("failedTag", v).apply() }
+
+    var Context.permNotifiedTag: String
+        get() = sp(this).getString("permNotifiedTag", "") ?: ""
+        set(v) { sp(this).edit().putString("permNotifiedTag", v).apply() }
 }

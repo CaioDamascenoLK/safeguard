@@ -19,6 +19,7 @@ class Learner(
 
     private val items = LinkedHashMap<String, Item>()
     private val blockedByBase = HashMap<String, MutableSet<String>>()
+    private val passedByBase = HashMap<String, MutableSet<String>>()
     private val blockedByUid = HashMap<Int, Int>()
     private val retries = HashMap<String, ArrayDeque<Long>>()
 
@@ -30,7 +31,7 @@ class Learner(
         val known = items[d]
 
         if (blocked) {
-            if (known?.kind == Kind.LEARNED) return trackRetry(d, uid, timeMs)
+            learnedParent(d)?.let { return trackRetry(it, uid, timeMs) }
             val base = Domains.base(d)
             val set = blockedByBase.getOrPut(base) { HashSet() }
             if (set.size < 50) set.add(d)
@@ -43,8 +44,13 @@ class Learner(
             return false
         }
 
+        val base = Domains.base(d)
+        val passed = passedByBase.getOrPut(base) { HashSet() }
+        if (passed.size < 50) passed.add(d)
         if (known != null) return false // já avaliado (inclui revertidos e dispensados)
-        val siblings = blockedByBase[Domains.base(d)]?.count { it != d } ?: 0
+        // Domínio "movimentado" (vários irmãos passando normal, tipo amazon.com) não ganha bônus de irmão bloqueado.
+        val busy = passed.count { it != d } >= 2
+        val siblings = if (busy) 0 else blockedByBase[base]?.count { it != d } ?: 0
         val adHeavy = uid >= 0 && (blockedByUid[uid] ?: 0) >= 10
         val score = scorer.score(d, siblings, adHeavy, appTokens)
         return when {
@@ -54,15 +60,32 @@ class Learner(
         }
     }
 
-    /** 5 tentativas do mesmo app em 20 s num domínio aprendido = provável quebra: desfaz. */
-    private fun trackRetry(d: String, uid: Int, timeMs: Long): Boolean {
-        val key = "$uid|$d"
+    /** O domínio aprendido que cobre [d] (ele mesmo ou um pai), se houver. */
+    private fun learnedParent(d: String): String? {
+        var i = 0
+        while (true) {
+            val level = d.substring(i)
+            if (items[level]?.kind == Kind.LEARNED) return level
+            val dot = d.indexOf('.', i)
+            if (dot < 0) return null
+            i = dot + 1
+        }
+    }
+
+    /**
+     * 4 tentativas do mesmo app em 60 s num domínio aprendido = provável quebra: desfaz.
+     * Consultas no mesmo segundo (A + AAAA + HTTPS de uma busca só) contam como uma tentativa.
+     */
+    private fun trackRetry(learned: String, uid: Int, timeMs: Long): Boolean {
+        if (retries.size > 1000) retries.clear()
+        val key = "$uid|$learned"
         val q = retries.getOrPut(key) { ArrayDeque() }
+        if (q.isNotEmpty() && timeMs - q.last() < 1000) return false
         q.addLast(timeMs)
-        while (q.isNotEmpty() && timeMs - q.first() > 20_000) q.removeFirst()
-        if (q.size >= 5) {
+        while (q.isNotEmpty() && timeMs - q.first() > 60_000) q.removeFirst()
+        if (q.size >= 4) {
             retries.remove(key)
-            val old = items[d] ?: return false
+            val old = items[learned] ?: return false
             put(old.copy(kind = Kind.REVERTED, timeMs = timeMs))
             return true
         }
@@ -73,9 +96,9 @@ class Learner(
         items.remove(item.domain)
         items[item.domain] = item
         while (items.size > MAX_ITEMS) {
-            // descarta primeiro sugestões antigas, depois o resto mais antigo
-            val victim = items.values.firstOrNull { it.kind == Kind.SUGGEST_BLOCK || it.kind == Kind.SUGGEST_ALLOW }
-                ?: items.values.first()
+            // descarta primeiro sugestões, depois dispensados, depois aprendidos; revertidos por último
+            val order = listOf(Kind.SUGGEST_BLOCK, Kind.SUGGEST_ALLOW, Kind.DISMISSED, Kind.LEARNED, Kind.REVERTED)
+            val victim = order.firstNotNullOf { k -> items.values.firstOrNull { it.kind == k } }
             items.remove(victim.domain)
         }
     }

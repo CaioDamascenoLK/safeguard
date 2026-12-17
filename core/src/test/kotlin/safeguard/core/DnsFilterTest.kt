@@ -76,4 +76,17 @@ class DnsFilterTest {
         f.pausedUntilMs = 500L
         assertTrue(f.handle(pkt, pkt.size) is Decision.Reply)
     }
+
+    @Test fun learnedBlocksUseShortTtlSoRetriesReachTheLearner() {
+        val f = DnsFilter(DomainMatcher.ofNormalized(setOf("list.com"), emptySet(), emptySet(), learned = setOf("learned.io")))
+        fun ttl(name: String): Int {
+            val pkt = queryPacket(name, dnsQuery(9, name, 1))
+            val r = f.handle(pkt, pkt.size) as Decision.Reply
+            val p = Packets.parseIpv4Udp(r.packet, r.packet.size)!!.payload
+            val ans = dnsQuery(9, name, 1).size
+            return u16At(p, ans + 8)
+        }
+        assertEquals(60, ttl("a.list.com"))
+        assertEquals(2, ttl("a.learned.io"))
+    }
 }

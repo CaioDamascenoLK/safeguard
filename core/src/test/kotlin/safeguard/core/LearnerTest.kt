@@ -33,7 +33,7 @@ class LearnerTest {
         blockSiblings(l, "newnetwork.io", 3)
         l.observe("ads.newnetwork.io", app, false, 5000, none)
         var changed = false
-        for (i in 0 until 5) changed = l.observe("ads.newnetwork.io", app, true, 10_000L + i * 2000, none) || changed
+        for (i in 0 until 4) changed = l.observe("ads.newnetwork.io", app, true, 10_000L + i * 3000, none) || changed
         assertTrue(changed)
         assertEquals(emptySet<String>(), l.learnedDomains())
         assertEquals(Learner.Kind.REVERTED, l.items().first { it.domain == "ads.newnetwork.io" }.kind)
@@ -82,5 +82,37 @@ class LearnerTest {
         val l = Learner()
         for (i in 0 until 700) l.observe("tracker$i.site$i.io", app, false, i.toLong(), none)
         assertTrue(l.items().size <= 500)
+    }
+
+    @Test fun busyBaseDomainsDoNotGetSiblingBonus() {
+        val l = Learner()
+        blockSiblings(l, "amazon.com", 5)
+        l.observe("www.amazon.com", app, false, 2000, none)
+        l.observe("images.amazon.com", app, false, 2100, none)
+        l.observe("track.amazon.com", app, false, 3000, none)
+        assertEquals(emptySet<String>(), l.learnedDomains())
+        assertEquals(Learner.Kind.SUGGEST_BLOCK, l.items().first { it.domain == "track.amazon.com" }.kind)
+    }
+
+    @Test fun retriesOfSubdomainsCountAndQueryBurstsCountOnce() {
+        val l = Learner()
+        blockSiblings(l, "newnetwork.io", 3)
+        l.observe("ads.newnetwork.io", app, false, 5000, none)
+        // A + AAAA + HTTPS no mesmo instante = uma tentativa só
+        for (k in 0 until 3) l.observe("cdn.ads.newnetwork.io", app, true, 10_000L + k, none)
+        assertEquals(setOf("ads.newnetwork.io"), l.learnedDomains())
+        var changed = false
+        for (i in 1 until 4) for (k in 0 until 3) changed = l.observe("cdn.ads.newnetwork.io", app, true, 10_000L + i * 4000 + k, none) || changed
+        assertTrue(changed)
+        assertEquals(emptySet<String>(), l.learnedDomains())
+    }
+
+    @Test fun evictionKeepsRevertedDomains() {
+        val l = Learner()
+        blockSiblings(l, "newnetwork.io", 3)
+        l.observe("ads.newnetwork.io", app, false, 5000, none)
+        l.undo("ads.newnetwork.io")
+        for (i in 0 until 700) l.observe("tracker$i.site$i.io", app, false, 10_000L + i, none)
+        assertTrue(l.items().any { it.domain == "ads.newnetwork.io" && it.kind == Learner.Kind.REVERTED })
     }
 }

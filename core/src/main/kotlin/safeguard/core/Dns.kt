@@ -36,7 +36,7 @@ object Dns {
     }
 
     /** Resposta de bloqueio: A → 0.0.0.0, AAAA → ::, outros tipos → NXDOMAIN. */
-    fun blockedResponse(query: ByteArray, q: DnsQuestion): ByteArray {
+    fun blockedResponse(query: ByteArray, q: DnsQuestion, ttl: Int = TTL): ByteArray {
         val rdLen = when (q.type) { TYPE_A -> 4; TYPE_AAAA -> 16; else -> -1 }
         val answerSize = if (rdLen < 0) 0 else 12 + rdLen
         val r = ByteArray(q.questionEnd + answerSize)
@@ -52,7 +52,7 @@ object Dns {
             put16(r, a + 2, q.type)
             put16(r, a + 4, 1)       // classe IN
             put16(r, a + 6, 0)
-            put16(r, a + 8, TTL)
+            put16(r, a + 8, ttl)
             put16(r, a + 10, rdLen)  // dados ficam zerados
         }
         return r

@@ -37,6 +37,7 @@ object UpdateChecker {
                 if (c.responseCode == 200) {
                     val body = c.inputStream.bufferedReader().use { it.readText() }
                     Regex("\"tag_name\"\\s*:\\s*\"([^\"]+)\"").find(body)?.let { ctx.latestTag = it.groupValues[1] }
+                    ctx.latestApkUrl = ""
                     Regex("\"browser_download_url\"\\s*:\\s*\"(https://github\\.com/CaioDamascenoLK/safeguard/releases/download/[^\"]+\\.apk)\"")
                         .find(body)?.let { ctx.latestApkUrl = it.groupValues[1] }
                 }

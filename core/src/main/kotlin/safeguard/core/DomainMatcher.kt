@@ -30,21 +30,30 @@ class DomainMatcher private constructor(
         private fun norm(s: Set<String>): Set<String> = s.mapTo(HashSet(s.size * 2)) { normalizeDomain(it) }
     }
 
-    fun isBlocked(domain: String): Boolean {
+    enum class Verdict { ALLOW, ALLOW_USER, ALLOW_EXCEPTION, BLOCK_USER, BLOCK_LIST, BLOCK_LEARNED;
+        val blocked get() = this == BLOCK_USER || this == BLOCK_LIST || this == BLOCK_LEARNED }
+
+    fun decide(domain: String): Verdict {
         val d = normalizeDomain(domain)
-        if (d.isEmpty()) return false
-        var listHit = false
+        if (d.isEmpty()) return Verdict.ALLOW
+        var hit = Verdict.ALLOW
         var exceptionHit = false
         var i = 0
         while (true) {
             val level = d.substring(i)
-            if (level in allowed) return false
-            if (level in userBlocked) return true
+            if (level in allowed) return Verdict.ALLOW_USER
+            if (level in userBlocked) return Verdict.BLOCK_USER
             if (!exceptionHit && level in exceptions) exceptionHit = true
-            if (!listHit && (level in blocked || level in learned)) listHit = true
+            if (hit == Verdict.ALLOW) {
+                if (level in blocked) hit = Verdict.BLOCK_LIST
+                else if (level in learned) hit = Verdict.BLOCK_LEARNED
+            }
             val dot = d.indexOf('.', i)
-            if (dot < 0) return listHit && !exceptionHit
+            if (dot < 0) break
             i = dot + 1
         }
+        return if (exceptionHit) Verdict.ALLOW_EXCEPTION else hit
     }
+
+    fun isBlocked(domain: String): Boolean = decide(domain).blocked
 }

@@ -64,4 +64,11 @@ class ListStoreTest {
         assertFalse(store.saveStream(url, "<html></html>".byteInputStream()))
         assertEquals(setOf("a.com", "b.com"), store.load(url))
     }
+
+    @Test fun hasTellsIfAListWasDownloaded() {
+        val store = ListStore(dir)
+        assertFalse(store.has(url))
+        store.save(url, "0.0.0.0 a.com\n")
+        assertTrue(store.has(url))
+    }
 }

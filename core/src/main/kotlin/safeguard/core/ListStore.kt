@@ -29,6 +29,8 @@ class ListStore(private val dir: File) {
         return true
     }
 
+    fun has(url: String): Boolean = fileFor(url).exists()
+
     fun load(url: String): Set<String>? {
         val f = fileFor(url)
         if (!f.exists()) return null

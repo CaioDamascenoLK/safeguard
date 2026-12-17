@@ -146,10 +146,12 @@ class MainActivity : Activity() {
         Engine.addListener(onEngineChange)
         refresh()
         main.post(ticker)
+        Engine.uiVisible = true
+        // Só confere se tem versão nova; a instalação automática roda no trabalho diário,
+        // pra não reiniciar o app no meio do uso. Pelo banner dá pra atualizar na hora.
         Thread {
             UpdateChecker.check(applicationContext)
             main.post { refreshHome() }
-            AutoUpdater.run(applicationContext)
         }.start()
     }
 
@@ -157,11 +159,16 @@ class MainActivity : Activity() {
         super.onPause()
         Engine.removeListener(onEngineChange)
         main.removeCallbacks(ticker)
+        Engine.uiVisible = false
     }
 
     @Deprecated("Activity API")
     override fun onBackPressed() {
-        if (current == 5) show(4) else @Suppress("DEPRECATION") super.onBackPressed()
+        when (current) {
+            0 -> @Suppress("DEPRECATION") super.onBackPressed()
+            5 -> show(4)
+            else -> show(0)
+        }
     }
 
     private fun page(content: View): ScrollView = ScrollView(this).apply {
@@ -470,7 +477,8 @@ class MainActivity : Activity() {
                 if (e.blocked) "Bloqueado" else "Permitido", app?.label, timeFmt.format(Date(e.timeMs)),
             ).joinToString("  ·  ")
             // linha nova entra deslizando
-            if (seen.add(e) && seen.size > 1 && position < 3) row.enter() else { row.alpha = 1f; row.translationY = 0f }
+            if (seen.add(e) && seen.size > 1 && position < 3) row.enter()
+            else { row.animate().cancel(); row.alpha = 1f; row.translationY = 0f }
             if (seen.size > 2000) seen.clear()
             return row
         }
@@ -482,12 +490,12 @@ class MainActivity : Activity() {
         val app = Apps.forUid(this, e.uid)
         val isLearned = Engine.learner.learnedDomains().any { domain == it || domain.endsWith(".$it") }
         val options = mutableListOf<Pair<String, () -> Unit>>()
-        options.add("Sempre liberar" to { rules.allow(domain); Engine.rebuildMatcher(this) })
-        options.add("Sempre bloquear" to { rules.block(domain); Engine.rebuildMatcher(this) })
+        options.add("Sempre liberar" to { rules.allow(domain); Engine.rebuildMatcher(this, reloadLists = false) })
+        options.add("Sempre bloquear" to { rules.block(domain); Engine.rebuildMatcher(this, reloadLists = false) })
         if (isLearned) options.add("Desfazer o que o Safeguard aprendeu" to {
             Engine.learner.learnedDomains().filter { domain == it || domain.endsWith(".$it") }.forEach { Engine.undoLearned(this, it) }
         })
-        if (domain in rules.allowed || domain in rules.blocked) options.add("Remover minha regra" to { rules.remove(domain); Engine.rebuildMatcher(this) })
+        if (domain in rules.allowed || domain in rules.blocked) options.add("Remover minha regra" to { rules.remove(domain); Engine.rebuildMatcher(this, reloadLists = false) })
         if (app != null && app.pkg != "android" && app.pkg !in Prefs.excludedApps(this)) {
             options.add("Tirar ${app.label} do filtro" to {
                 Prefs.setExcluded(this, app.pkg, true); Engine.restartVpn(this)
@@ -792,7 +800,7 @@ class MainActivity : Activity() {
                 setOnCheckedChangeListener { _, checked ->
                     Prefs.setEnabled(this@MainActivity, url, checked)
                     Engine.rebuildMatcher(this@MainActivity)
-                    if (checked && Engine.store.load(url) == null) updateListsNow()
+                    if (checked && !Engine.store.has(url)) updateListsNow()
                 }
             })
             if (Prefs.isCustom(url)) {
@@ -817,7 +825,7 @@ class MainActivity : Activity() {
             val r = hbox().apply { background = shape(C.SURFACE, 14); setPadding(dp(14), dp(12), dp(10), dp(12)) }
             r.addView(chip(if (allowed) "Liberado" else "Bloqueado", if (allowed) C.ACCENT else C.DANGER, if (allowed) C.ACCENT_BG else C.DANGER_BG))
             r.addView(mono(domain, 13f).margins(this, start = 10), LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(10) })
-            r.addView(button("Remover", fg = C.MUTED, bg = C.SURFACE) { rules.remove(domain); Engine.rebuildMatcher(this); refreshSettings() })
+            r.addView(button("Remover", fg = C.MUTED, bg = C.SURFACE) { rules.remove(domain); Engine.rebuildMatcher(this, reloadLists = false); refreshSettings() })
             rulesBox.addView(r.margins(this, bottom = 8))
         }
 

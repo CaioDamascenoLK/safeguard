@@ -65,16 +65,29 @@ object Engine {
         rebuildMatcher(app)
     }
 
-    /** Recarrega listas e regras do usuário e troca o filtro em uso (em segundo plano). */
-    fun rebuildMatcher(ctx: Context) {
+    @Volatile private var cachedBlocked: Set<String>? = null
+    @Volatile private var cachedExceptions: Set<String> = emptySet()
+
+    /**
+     * Recarrega listas e regras do usuário e troca o filtro em uso (em segundo plano).
+     * Com [reloadLists] = false reaproveita as listas já lidas (só muda regras/aprendidos): bem mais leve.
+     */
+    fun rebuildMatcher(ctx: Context, reloadLists: Boolean = true) {
         val app = ctx.applicationContext
         worker.execute {
-            // Sem cópias extras: o conjunto das listas já sai normalizado do ListStore.
-            val enabled = Prefs.enabledLists(app)
-            val urls = if (enabled.isEmpty()) enabled else enabled + catalog.extraUrls
-            val blocked = store.loadAll(urls, fallback)
-            val exceptions = HashSet<String>()
-            for (u in catalog.allowUrls) store.load(u)?.let { exceptions.addAll(it) }
+            var blocked = cachedBlocked
+            if (reloadLists || blocked == null) {
+                // Sem cópias extras: o conjunto das listas já sai normalizado do ListStore.
+                val enabled = Prefs.enabledLists(app)
+                val urls = if (enabled.isEmpty()) enabled else enabled + catalog.extraUrls
+                blocked = store.loadAll(urls, fallback)
+                val exceptions = HashSet<String>()
+                // entrada de um nível só (tipo "com") liberaria tudo: ignorada
+                for (u in catalog.allowUrls) store.load(u)?.let { set -> set.filterTo(exceptions) { it.contains('.') } }
+                cachedBlocked = blocked
+                cachedExceptions = exceptions
+            }
+            val exceptions = cachedExceptions
             val learned = learner.learnedDomains()
             filter.matcher = DomainMatcher.ofNormalized(blocked, rules.allowed, rules.blocked, learned, exceptions)
             blockedDomainCount = blocked.size + rules.blocked.size + learned.size
@@ -89,9 +102,23 @@ object Engine {
     fun record(e: LogEntry) {
         log.add(e)
         stats.record(e.timeMs, e.domain, e.uid, e.blocked)
-        val info = if (::app.isInitialized && e.uid >= android.os.Process.FIRST_APPLICATION_UID) Apps.forUid(app, e.uid) else null
-        val tokens = if (info != null) Domains.appTokens(info.label, info.pkg) else emptySet()
-        if (learner.observe(e.domain, e.uid, e.blocked, e.timeMs, tokens)) scheduleRebuild()
+        // Não aprende durante a pausa nem com o que o usuário/catálogo liberou.
+        if (paused) return
+        val verdict = filter.matcher.decide(e.domain)
+        if (verdict == safeguard.core.DomainMatcher.Verdict.ALLOW_USER || verdict == safeguard.core.DomainMatcher.Verdict.ALLOW_EXCEPTION) return
+        if (learner.observe(e.domain, e.uid, e.blocked, e.timeMs, tokensFor(e.uid))) scheduleRebuild()
+    }
+
+    private val tokenCache = java.util.concurrent.ConcurrentHashMap<Int, Set<String>>()
+
+    private fun tokensFor(uid: Int): Set<String> {
+        if (!::app.isInitialized || uid < android.os.Process.FIRST_APPLICATION_UID) return emptySet()
+        tokenCache[uid]?.let { return it }
+        val info = Apps.forUid(app, uid)
+        val t = if (info != null) Domains.appTokens(info.label, info.pkg) else emptySet()
+        if (tokenCache.size > 500) tokenCache.clear()
+        tokenCache[uid] = t
+        return t
     }
 
     /** Várias mudanças do aprendizado em sequência viram uma reconstrução só. */
@@ -100,7 +127,7 @@ object Engine {
         synchronized(this) { if (rebuildPending) return; rebuildPending = true }
         main.postDelayed({
             synchronized(this) { rebuildPending = false }
-            rebuildMatcher(app)
+            rebuildMatcher(app, reloadLists = false)
         }, 2000)
     }
 
@@ -114,9 +141,12 @@ object Engine {
 
     // ---------- Ações do usuário sobre o aprendizado ----------
 
-    fun acceptBlockSuggestion(ctx: Context, domain: String) { rules.block(domain); learner.dismiss(domain); rebuildMatcher(ctx) }
-    fun acceptAllowSuggestion(ctx: Context, domain: String) { rules.allow(domain); learner.dismiss(domain); rebuildMatcher(ctx) }
-    fun undoLearned(ctx: Context, domain: String) { learner.undo(domain); rebuildMatcher(ctx) }
+    fun acceptBlockSuggestion(ctx: Context, domain: String) { rules.block(domain); learner.dismiss(domain); rebuildMatcher(ctx, reloadLists = false) }
+    fun acceptAllowSuggestion(ctx: Context, domain: String) { rules.allow(domain); learner.dismiss(domain); rebuildMatcher(ctx, reloadLists = false) }
+    fun undoLearned(ctx: Context, domain: String) { learner.undo(domain); rebuildMatcher(ctx, reloadLists = false) }
+
+    /** A tela principal está aberta (pra pedir confirmação de atualização direto, sem notificação). */
+    @Volatile var uiVisible = false
     fun dismissSuggestion(domain: String) { learner.dismiss(domain); notifyChanged() }
 
     fun saveStats() {

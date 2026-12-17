@@ -19,8 +19,12 @@ class DnsFilter(@Volatile var matcher: DomainMatcher, private val clock: () -> L
         val udp = Packets.parseIpv4Udp(buf, len) ?: return Decision.Ignore
         if (udp.dstPort != 53) return Decision.Ignore
         val q = Dns.parseQuestion(udp.payload) ?: return Decision.Forward(udp, "")
-        if (clock() < pausedUntilMs || !matcher.isBlocked(q.name)) return Decision.Forward(udp, q.name)
-        val reply = UdpPacket(udp.dstIp, udp.srcIp, udp.dstPort, udp.srcPort, Dns.blockedResponse(udp.payload, q))
+        if (clock() < pausedUntilMs) return Decision.Forward(udp, q.name)
+        val verdict = matcher.decide(q.name)
+        if (!verdict.blocked) return Decision.Forward(udp, q.name)
+        // Bloqueio aprendido tem cache curtinho: se o app insistir, o Safeguard percebe (e pode desfazer).
+        val ttl = if (verdict == DomainMatcher.Verdict.BLOCK_LEARNED) 2 else 60
+        val reply = UdpPacket(udp.dstIp, udp.srcIp, udp.dstPort, udp.srcPort, Dns.blockedResponse(udp.payload, q, ttl))
         return Decision.Reply(Packets.buildIpv4Udp(reply), q.name, udp)
     }
 

@@ -70,4 +70,15 @@ class DomainMatcherTest {
         assertFalse(m.isBlocked("img.site.com"))
         assertTrue(m.isBlocked("evil.site.com"))
     }
+
+    @Test fun decideTellsWhyADomainWasBlockedOrAllowed() {
+        val m = DomainMatcher.ofNormalized(setOf("list.com"), setOf("mine.com"), setOf("user.com"),
+            learned = setOf("learned.io"), exceptions = setOf("exc.com"))
+        assertEquals(DomainMatcher.Verdict.BLOCK_LIST, m.decide("a.list.com"))
+        assertEquals(DomainMatcher.Verdict.BLOCK_LEARNED, m.decide("a.learned.io"))
+        assertEquals(DomainMatcher.Verdict.BLOCK_USER, m.decide("user.com"))
+        assertEquals(DomainMatcher.Verdict.ALLOW_USER, m.decide("mine.com"))
+        assertEquals(DomainMatcher.Verdict.ALLOW_EXCEPTION, m.decide("exc.com"))
+        assertEquals(DomainMatcher.Verdict.ALLOW, m.decide("other.org"))
+    }
 }
