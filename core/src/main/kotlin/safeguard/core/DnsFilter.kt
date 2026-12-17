@@ -3,7 +3,7 @@ package safeguard.core
 /** O que fazer com um pacote que chegou do celular. */
 sealed interface Decision {
     /** Responder direto com [packet] (domínio bloqueado). */
-    class Reply(val packet: ByteArray, val domain: String) : Decision
+    class Reply(val packet: ByteArray, val domain: String, val query: UdpPacket) : Decision
     /** Mandar a consulta pro DNS de verdade. [domain] fica vazio se não deu pra ler. */
     class Forward(val query: UdpPacket, val domain: String) : Decision
     /** Não é DNS: descartar. */
@@ -21,7 +21,7 @@ class DnsFilter(@Volatile var matcher: DomainMatcher, private val clock: () -> L
         val q = Dns.parseQuestion(udp.payload) ?: return Decision.Forward(udp, "")
         if (clock() < pausedUntilMs || !matcher.isBlocked(q.name)) return Decision.Forward(udp, q.name)
         val reply = UdpPacket(udp.dstIp, udp.srcIp, udp.dstPort, udp.srcPort, Dns.blockedResponse(udp.payload, q))
-        return Decision.Reply(Packets.buildIpv4Udp(reply), q.name)
+        return Decision.Reply(Packets.buildIpv4Udp(reply), q.name, udp)
     }
 
     /** Embrulha a resposta do DNS real como se viesse do DNS falso, de volta pro app que perguntou. */

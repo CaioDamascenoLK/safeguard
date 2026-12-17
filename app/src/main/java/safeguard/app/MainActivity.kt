@@ -6,18 +6,25 @@ import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.text.Editable
 import android.text.InputType
+import android.text.TextUtils
+import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
+import android.widget.AbsListView
 import android.widget.BaseAdapter
 import android.widget.CheckBox
 import android.widget.EditText
@@ -28,23 +35,29 @@ import android.widget.ListView
 import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
+import android.widget.Toast
+import safeguard.app.Prefs.dnsProviderId
 import safeguard.app.Prefs.lastUpdateMs
 import safeguard.app.Prefs.lastUpdateStatus
+import safeguard.app.Prefs.notifAsked
+import safeguard.app.Prefs.startOnBoot
 import safeguard.core.LogEntry
 import java.text.DateFormat
 import java.text.NumberFormat
+import java.time.format.DateTimeFormatter
 import java.util.Date
-import java.time.ZoneId
 
 class MainActivity : Activity() {
 
     private val REQ_VPN = 1
+    private val REQ_NOTIF = 2
     private val main = Handler(Looper.getMainLooper())
     private val nf = NumberFormat.getIntegerInstance()
 
     private lateinit var pages: List<View>
     private lateinit var tabs: List<TextView>
     private var currentTab = 0
+    private var built = false
 
     // Início
     private lateinit var powerButton: FrameLayout
@@ -52,23 +65,39 @@ class MainActivity : Activity() {
     private lateinit var statusText: TextView
     private lateinit var counterText: TextView
     private lateinit var listSizeText: TextView
+    private lateinit var pauseButton: TextView
     private lateinit var warningText: TextView
+    private lateinit var updateBanner: TextView
 
     // Registro
     private lateinit var onlyBlocked: CheckBox
     private val logAdapter = LogAdapter()
 
-    // Listas
+    // Apps
+    private val appsAdapter = AppsAdapter()
+    private var allApps: List<Apps.Info> = emptyList()
+    private var appsFilter = ""
+    private val iconCache = HashMap<String, Drawable?>()
+
+    // Números
+    private lateinit var chart: BarChartView
+    private lateinit var totalsText: TextView
+    private lateinit var topDomainsBox: LinearLayout
+    private lateinit var topAppsBox: LinearLayout
+
+    // Ajustes
+    private lateinit var dnsBox: LinearLayout
     private lateinit var listsBox: LinearLayout
     private lateinit var rulesBox: LinearLayout
     private lateinit var updateStatus: TextView
+    private lateinit var versionText: TextView
 
     private val onEngineChange: () -> Unit = { refreshAll() }
     private val ticker = object : Runnable {
         override fun run() {
             refreshHome()
             if (currentTab == 1) refreshLog()
-            main.postDelayed(this, 2000)
+            main.postDelayed(this, 1000)
         }
     }
 
@@ -76,12 +105,13 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         val root = vbox().apply { setBackgroundColor(C.BG) }
         val content = FrameLayout(this)
-        pages = listOf(buildHome(), buildLog(), buildLists())
+        pages = listOf(buildHome(), buildLog(), buildApps(), buildStats(), buildSettings())
         pages.forEach { content.addView(it, FrameLayout.LayoutParams(-1, -1)) }
         root.addView(content, LinearLayout.LayoutParams(-1, 0, 1f))
         root.addView(buildTabBar())
         applyInsets(root)
         setContentView(root)
+        built = true
         showTab(0)
         firstRunDownload()
     }
@@ -91,6 +121,7 @@ class MainActivity : Activity() {
         Engine.addListener(onEngineChange)
         refreshAll()
         main.post(ticker)
+        Thread { UpdateChecker.check(applicationContext); main.post { refreshHome() } }.start()
     }
 
     override fun onPause() {
@@ -99,10 +130,18 @@ class MainActivity : Activity() {
         main.removeCallbacks(ticker)
     }
 
-    // ---------- Início ----------
+    // ================= Início =================
 
     private fun buildHome(): View {
         val page = vbox(24).apply { gravity = Gravity.CENTER_HORIZONTAL }
+        updateBanner = text("", 14f, C.BG, bold = true).apply {
+            gravity = Gravity.CENTER
+            background = rounded(C.ACCENT, 12)
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            visibility = View.GONE
+            setOnClickListener { openUrl(UpdateChecker.RELEASES_URL) }
+        }
+        page.addView(updateBanner.margins(this, bottom = 12))
         page.addView(text("Safeguard", 26f, bold = true).margins(this, top = 8))
         page.addView(text("Bloqueador de anúncios pro celular inteiro", 14f, C.MUTED).margins(this, top = 4))
 
@@ -111,15 +150,21 @@ class MainActivity : Activity() {
             addView(powerIcon, FrameLayout.LayoutParams(dp(96), dp(96), Gravity.CENTER))
             setOnClickListener { toggle() }
             isClickable = true
+            contentDescription = "Ligar ou desligar"
         }
-        page.addView(powerButton, LinearLayout.LayoutParams(dp(200), dp(200)).apply { topMargin = dp(48) })
+        page.addView(powerButton, LinearLayout.LayoutParams(dp(200), dp(200)).apply { topMargin = dp(40) })
 
         statusText = text("", 22f, bold = true).apply { gravity = Gravity.CENTER }
-        page.addView(statusText.margins(this, top = 28))
+        page.addView(statusText.margins(this, top = 24))
         counterText = text("", 16f, C.MUTED).apply { gravity = Gravity.CENTER }
         page.addView(counterText.margins(this, top = 8))
         listSizeText = text("", 13f, C.MUTED).apply { gravity = Gravity.CENTER }
         page.addView(listSizeText.margins(this, top = 4))
+        pauseButton = pillButton("Pausar 5 min", primary = false) {
+            if (Engine.paused) Engine.resume(this) else Engine.pause(this, 5)
+            refreshHome()
+        }
+        page.addView(pauseButton, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(20) })
         warningText = text("", 13f, C.DANGER).apply {
             gravity = Gravity.CENTER
             setPadding(dp(16), dp(12), dp(16), dp(12))
@@ -131,18 +176,34 @@ class MainActivity : Activity() {
     }
 
     private fun refreshHome() {
+        if (!built) return
         val on = Engine.running
+        val paused = Engine.paused
+        val active = on && !paused
         powerButton.background = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
-            setColor(if (on) 0x223DDC97 else C.SURFACE)
-            setStroke(dp(4), if (on) C.ACCENT else C.SURFACE2)
+            setColor(if (active) 0x223DDC97 else C.SURFACE)
+            setStroke(dp(4), if (active) C.ACCENT else if (paused) C.MUTED else C.SURFACE2)
         }
-        powerIcon.imageTintList = ColorStateList.valueOf(if (on) C.ACCENT else C.MUTED)
-        statusText.text = if (on) "Protegido" else "Desligado"
-        statusText.setTextColor(if (on) C.ACCENT else C.TEXT)
-        val today = Engine.log.blockedToday(System.currentTimeMillis(), ZoneId.systemDefault())
+        powerIcon.imageTintList = ColorStateList.valueOf(if (active) C.ACCENT else C.MUTED)
+        statusText.text = when { paused -> "Pausado"; on -> "Protegido"; else -> "Desligado" }
+        statusText.setTextColor(if (active) C.ACCENT else C.TEXT)
+        val today = Engine.blockedToday()
         counterText.text = if (on || today > 0) "${nf.format(today)} bloqueados hoje" else "Toque no escudo pra ligar"
         listSizeText.text = "${nf.format(Engine.blockedDomainCount)} domínios na lista de bloqueio"
+
+        pauseButton.visibility = if (on) View.VISIBLE else View.GONE
+        if (paused) {
+            val left = ((Engine.pausedUntilMs - System.currentTimeMillis()) / 1000).coerceAtLeast(0)
+            pauseButton.text = "Retomar agora · %d:%02d".format(left / 60, left % 60)
+        } else {
+            pauseButton.text = "Pausar 5 min"
+        }
+
+        val newVersion = UpdateChecker.available(this)
+        updateBanner.visibility = if (newVersion != null) View.VISIBLE else View.GONE
+        if (newVersion != null) updateBanner.text = "Versão ${newVersion.removePrefix("v")} disponível · toque pra baixar"
+
         if (isPrivateDnsStrict()) {
             warningText.text = "O \"DNS particular\" do Android está com um servidor fixo. " +
                 "Ele passa por fora do Safeguard. Mude pra \"Automático\" ou \"Desativado\" em " +
@@ -162,11 +223,18 @@ class MainActivity : Activity() {
             SafeguardVpnService.stop(this)
             return
         }
-        if (Build.VERSION.SDK_INT >= 33 &&
+        // Um pedido de permissão de cada vez: primeiro notificações, depois a VPN.
+        if (Build.VERSION.SDK_INT >= 33 && !notifAsked &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
-            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 2)
+            notifAsked = true
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_NOTIF)
+            return
         }
+        askVpnAndStart()
+    }
+
+    private fun askVpnAndStart() {
         val prepare = VpnService.prepare(this)
         if (prepare != null) {
             try {
@@ -179,16 +247,25 @@ class MainActivity : Activity() {
         }
     }
 
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQ_NOTIF) askVpnAndStart()
+    }
+
     @Deprecated("Activity API")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == REQ_VPN) {
-            if (resultCode == RESULT_OK) SafeguardVpnService.start(this)
-            else toast("Sem a autorização de VPN o Safeguard não consegue filtrar")
+            if (resultCode == RESULT_OK) {
+                SafeguardVpnService.start(this)
+                SafeguardWidget.updateAll(this) // o widget passa a ligar direto
+            } else {
+                toast("Sem a autorização de VPN o Safeguard não consegue filtrar")
+            }
         }
     }
 
-    // ---------- Registro ----------
+    // ================= Registro =================
 
     private fun buildLog(): View {
         val page = vbox(16)
@@ -202,12 +279,13 @@ class MainActivity : Activity() {
         }
         header.addView(onlyBlocked)
         page.addView(header)
-        page.addView(text("Toque num domínio pra liberar ou bloquear", 13f, C.MUTED).margins(this, top = 2, bottom = 8))
+        page.addView(text("Toque numa linha pra liberar, bloquear ou tirar o app do filtro", 13f, C.MUTED)
+            .margins(this, top = 2, bottom = 8))
         val list = ListView(this).apply {
             adapter = logAdapter
-            divider = android.graphics.drawable.ColorDrawable(0)
+            divider = ColorDrawable(0)
             dividerHeight = dp(8)
-            setOnItemClickListener { _, _, pos, _ -> showDomainActions(logAdapter.items[pos].domain) }
+            setOnItemClickListener { _, _, pos, _ -> showDomainActions(logAdapter.items[pos]) }
         }
         page.addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
         return page
@@ -217,6 +295,23 @@ class MainActivity : Activity() {
         val all = Engine.log.recent()
         logAdapter.items = if (onlyBlocked.isChecked) all.filter { it.blocked } else all
         logAdapter.notifyDataSetChanged()
+    }
+
+    private fun iconRow(): LinearLayout = hbox().apply {
+        setPadding(dp(14), dp(12), dp(14), dp(12))
+        background = rounded(C.SURFACE, 12)
+        layoutParams = AbsListView.LayoutParams(-1, -2)
+        addView(ImageView(context).apply { tag = "icon" }, LinearLayout.LayoutParams(dp(32), dp(32)).apply { marginEnd = dp(12) })
+        val texts = vbox()
+        texts.addView(text("", 15f).apply { tag = "title"; isSingleLine = true; ellipsize = TextUtils.TruncateAt.MIDDLE })
+        texts.addView(text("", 12f, C.MUTED).apply { tag = "sub"; isSingleLine = true; ellipsize = TextUtils.TruncateAt.END })
+        addView(texts, LinearLayout.LayoutParams(0, -2, 1f))
+    }
+
+    private fun dot(color: Int) = GradientDrawable().apply {
+        shape = GradientDrawable.OVAL
+        setColor(color)
+        setSize(dp(12), dp(12))
     }
 
     private inner class LogAdapter : BaseAdapter() {
@@ -229,39 +324,52 @@ class MainActivity : Activity() {
 
         override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
             val e = items[position]
-            val row = (convertView as? LinearLayout) ?: hbox().apply {
-                setPadding(dp(14), dp(12), dp(14), dp(12))
-                background = rounded(C.SURFACE, 12)
-                layoutParams = android.widget.AbsListView.LayoutParams(-1, -2)
-                val dot = View(context).apply { tag = "dot" }
-                addView(dot, LinearLayout.LayoutParams(dp(10), dp(10)).apply { marginEnd = dp(12) })
-                val texts = vbox()
-                texts.addView(text("", 15f).apply { tag = "domain"; isSingleLine = true; ellipsize = android.text.TextUtils.TruncateAt.MIDDLE })
-                texts.addView(text("", 12f, C.MUTED).apply { tag = "sub" })
-                addView(texts, LinearLayout.LayoutParams(0, -2, 1f))
+            val row = (convertView as? LinearLayout) ?: iconRow()
+            val app = Apps.forUid(this@MainActivity, e.uid)
+            val icon = row.findViewWithTag<ImageView>("icon")
+            if (app?.icon != null) {
+                icon.setImageDrawable(app.icon)
+                icon.setPadding(0, 0, 0, 0)
+            } else {
+                icon.setImageDrawable(dot(if (e.blocked) C.DANGER else C.ACCENT))
+                icon.setPadding(dp(10), dp(10), dp(10), dp(10))
             }
-            row.findViewWithTag<View>("dot").background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(if (e.blocked) C.DANGER else C.ACCENT)
+            row.findViewWithTag<TextView>("title").apply {
+                text = e.domain
+                setTextColor(if (e.blocked) C.DANGER else C.TEXT)
             }
-            row.findViewWithTag<TextView>("domain").text = e.domain
-            row.findViewWithTag<TextView>("sub").text =
-                (if (e.blocked) "Bloqueado" else "Permitido") + " · " + timeFmt.format(Date(e.timeMs))
+            row.findViewWithTag<TextView>("sub").text = listOfNotNull(
+                if (e.blocked) "Bloqueado" else "Permitido",
+                app?.label,
+                timeFmt.format(Date(e.timeMs)),
+            ).joinToString(" · ")
             return row
         }
     }
 
-    private fun showDomainActions(domain: String) {
+    private fun showDomainActions(e: LogEntry) {
+        val domain = e.domain
         val rules = Engine.rules
-        val options = mutableListOf("Sempre liberar", "Sempre bloquear")
+        val app = Apps.forUid(this, e.uid)
+        val options = mutableListOf("Sempre liberar $domain", "Sempre bloquear $domain")
         if (domain in rules.allowed || domain in rules.blocked) options.add("Remover minha regra")
+        val canExclude = app != null && app.pkg != "android" && app.pkg !in Prefs.excludedApps(this)
+        if (canExclude) options.add("Tirar ${app!!.label} do filtro")
         AlertDialog.Builder(this)
             .setTitle(domain)
             .setItems(options.toTypedArray()) { _, which ->
-                when (options[which]) {
-                    "Sempre liberar" -> rules.allow(domain)
-                    "Sempre bloquear" -> rules.block(domain)
-                    else -> rules.remove(domain)
+                when (which) {
+                    0 -> rules.allow(domain)
+                    1 -> rules.block(domain)
+                    else -> when {
+                        options[which] == "Remover minha regra" -> rules.remove(domain)
+                        canExclude -> {
+                            Prefs.setExcluded(this, app!!.pkg, true)
+                            Engine.restartVpn(this)
+                            toast("${app.label} agora passa por fora do Safeguard")
+                            return@setItems
+                        }
+                    }
                 }
                 Engine.rebuildMatcher(this)
                 toast("Pronto, vale pras próximas consultas")
@@ -270,12 +378,187 @@ class MainActivity : Activity() {
             .show()
     }
 
-    // ---------- Listas ----------
+    // ================= Apps =================
 
-    private fun buildLists(): View {
+    private fun buildApps(): View {
         val page = vbox(16)
-        page.addView(text("Listas de bloqueio", 22f, bold = true))
-        page.addView(text("Atualizam sozinhas uma vez por dia", 13f, C.MUTED).margins(this, top = 2, bottom = 12))
+        page.addView(text("Apps fora do filtro", 22f, bold = true))
+        page.addView(text("Apps marcados passam direto, sem bloqueio. Bom pra app de banco ou jogo que trava sem anúncio.",
+            13f, C.MUTED).margins(this, top = 2, bottom = 10))
+        val search = EditText(this).apply {
+            hint = "Procurar app"
+            setHintTextColor(C.MUTED)
+            setTextColor(C.TEXT)
+            isSingleLine = true
+            background = rounded(C.SURFACE, 12)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun afterTextChanged(s: Editable?) { appsFilter = s.toString().trim().lowercase(); refreshApps() }
+            })
+        }
+        page.addView(search.margins(this, bottom = 10))
+        val list = ListView(this).apply {
+            adapter = appsAdapter
+            divider = ColorDrawable(0)
+            dividerHeight = dp(8)
+            setOnItemClickListener { _, _, pos, _ -> toggleExcluded(appsAdapter.items[pos]) }
+        }
+        page.addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
+        return page
+    }
+
+    private fun loadApps() {
+        if (allApps.isNotEmpty()) { refreshApps(); return }
+        Thread {
+            val apps = Apps.launchable(applicationContext)
+            main.post { allApps = apps; refreshApps() }
+        }.start()
+    }
+
+    private fun refreshApps() {
+        val excluded = Prefs.excludedApps(this)
+        appsAdapter.excluded = excluded
+        appsAdapter.items = allApps
+            .filter { appsFilter.isEmpty() || appsFilter in it.label.lowercase() || appsFilter in it.pkg }
+            .sortedWith(compareBy({ it.pkg !in excluded }, { it.label.lowercase() }))
+        appsAdapter.notifyDataSetChanged()
+    }
+
+    private fun toggleExcluded(app: Apps.Info) {
+        val now = app.pkg !in Prefs.excludedApps(this)
+        Prefs.setExcluded(this, app.pkg, now)
+        Engine.restartVpn(this)
+        refreshApps()
+    }
+
+    private inner class AppsAdapter : BaseAdapter() {
+        var items: List<Apps.Info> = emptyList()
+        var excluded: Set<String> = emptySet()
+
+        override fun getCount() = items.size
+        override fun getItem(position: Int) = items[position]
+        override fun getItemId(position: Int) = position.toLong()
+
+        override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
+            val app = items[position]
+            val row = (convertView as? LinearLayout) ?: iconRow().apply {
+                addView(Switch(context).apply {
+                    tag = "switch"
+                    isClickable = false // a linha inteira é o botão
+                    isFocusable = false
+                })
+            }
+            val icon = iconCache.getOrPut(app.pkg) { Apps.icon(this@MainActivity, app.pkg) }
+            row.findViewWithTag<ImageView>("icon").apply { setImageDrawable(icon); setPadding(0, 0, 0, 0) }
+            row.findViewWithTag<TextView>("title").text = app.label
+            val off = app.pkg in excluded
+            row.findViewWithTag<TextView>("sub").text = if (off) "Fora do filtro" else "Filtrado"
+            row.findViewWithTag<Switch>("switch").apply {
+                isChecked = off
+                thumbTintList = ColorStateList.valueOf(if (off) C.DANGER else C.MUTED)
+            }
+            return row
+        }
+    }
+
+    // ================= Números =================
+
+    private fun buildStats(): View {
+        val page = vbox(16)
+        page.addView(text("Números", 22f, bold = true))
+        page.addView(text("Bloqueios dos últimos 14 dias", 13f, C.MUTED).margins(this, top = 2, bottom = 12))
+        chart = BarChartView(this).apply {
+            background = rounded(C.SURFACE, 14)
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+        }
+        page.addView(chart, LinearLayout.LayoutParams(-1, dp(180)))
+        totalsText = text("", 14f, C.TEXT)
+        page.addView(totalsText.margins(this, top = 12))
+
+        page.addView(text("Mais bloqueados hoje", 18f, bold = true).margins(this, top = 24))
+        topDomainsBox = vbox()
+        page.addView(topDomainsBox.margins(this, top = 8))
+
+        page.addView(text("Apps que mais tentaram mostrar anúncio hoje", 18f, bold = true).margins(this, top = 24))
+        topAppsBox = vbox()
+        page.addView(topAppsBox.margins(this, top = 8))
+        return ScrollView(this).apply { addView(page) }
+    }
+
+    private fun refreshStats() {
+        val now = System.currentTimeMillis()
+        val days = Engine.stats.dailyBlocked(now, 30)
+        val fmt = DateTimeFormatter.ofPattern("d")
+        chart.data = days.takeLast(14).map { (d, n) -> d.format(fmt) to n }
+        val today = days.last().second
+        val week = days.takeLast(7).sumOf { it.second }
+        val month = days.sumOf { it.second }
+        totalsText.text = "Hoje: ${nf.format(today)}   ·   7 dias: ${nf.format(week)}   ·   30 dias: ${nf.format(month)}"
+
+        topDomainsBox.removeAllViews()
+        val domains = Engine.stats.topBlockedDomains(now, 5)
+        if (domains.isEmpty()) topDomainsBox.addView(text("Nada bloqueado hoje ainda.", 14f, C.MUTED))
+        for ((d, n) in domains) topDomainsBox.addView(statRow(null, d, "${nf.format(n)} bloqueios").margins(this, bottom = 8))
+
+        topAppsBox.removeAllViews()
+        val apps = Engine.stats.topBlockedApps(now, 5)
+        if (apps.isEmpty()) {
+            topAppsBox.addView(text(
+                if (Build.VERSION.SDK_INT < 29) "Precisa de Android 10 ou mais novo." else "Nada ainda hoje.", 14f, C.MUTED))
+        }
+        for ((uid, n) in apps) {
+            val app = Apps.forUid(this, uid)
+            topAppsBox.addView(statRow(app?.icon, app?.label ?: "App desconhecido", "${nf.format(n)} bloqueios")
+                .margins(this, bottom = 8))
+        }
+    }
+
+    private fun statRow(icon: Drawable?, title: String, sub: String): View {
+        val row = iconRow()
+        row.layoutParams = LinearLayout.LayoutParams(-1, -2)
+        val iv = row.findViewWithTag<ImageView>("icon")
+        if (icon != null) iv.setImageDrawable(icon) else { iv.setImageDrawable(dot(C.DANGER)); iv.setPadding(dp(10), dp(10), dp(10), dp(10)) }
+        row.findViewWithTag<TextView>("title").text = title
+        row.findViewWithTag<TextView>("sub").text = sub
+        return row
+    }
+
+    // ================= Ajustes =================
+
+    private fun buildSettings(): View {
+        val page = vbox(16)
+        page.addView(text("Ajustes", 22f, bold = true))
+
+        page.addView(text("DNS", 18f, bold = true).margins(this, top = 20))
+        page.addView(text("Pra onde vão as consultas que não são bloqueadas. As opções com cadeado são criptografadas: " +
+            "nem a operadora nem o Wi-Fi veem quais sites você acessa.", 13f, C.MUTED).margins(this, top = 2, bottom = 8))
+        dnsBox = vbox()
+        page.addView(dnsBox)
+
+        page.addView(text("Geral", 18f, bold = true).margins(this, top = 24))
+        val bootRow = hbox().apply {
+            background = rounded(C.SURFACE, 12)
+            setPadding(dp(14), dp(10), dp(8), dp(10))
+        }
+        val bootTexts = vbox()
+        bootTexts.addView(text("Ligar quando o celular ligar", 15f))
+        bootTexts.addView(text("Se estava ligado antes de reiniciar", 12f, C.MUTED))
+        bootRow.addView(bootTexts, LinearLayout.LayoutParams(0, -2, 1f))
+        bootRow.addView(Switch(this).apply {
+            isChecked = startOnBoot
+            thumbTintList = ColorStateList.valueOf(if (isChecked) C.ACCENT else C.MUTED)
+            setOnCheckedChangeListener { v, checked ->
+                startOnBoot = checked
+                (v as Switch).thumbTintList = ColorStateList.valueOf(if (checked) C.ACCENT else C.MUTED)
+            }
+        })
+        page.addView(bootRow.margins(this, top = 8))
+
+        page.addView(text("Listas de bloqueio", 18f, bold = true).margins(this, top = 24))
+        page.addView(text("Atualizam sozinhas uma vez por dia. Segure uma lista sua pra remover.", 13f, C.MUTED)
+            .margins(this, top = 2, bottom = 8))
         listsBox = vbox()
         page.addView(listsBox)
 
@@ -288,7 +571,7 @@ class MainActivity : Activity() {
             background = rounded(C.SURFACE, 12)
             setPadding(dp(14), dp(12), dp(14), dp(12))
         }
-        page.addView(urlInput.margins(this, top = 12))
+        page.addView(urlInput.margins(this, top = 4))
         val row = hbox()
         row.addView(pillButton("Adicionar", primary = false) {
             val url = urlInput.text.toString().trim()
@@ -297,7 +580,7 @@ class MainActivity : Activity() {
             } else {
                 Prefs.addList(this, url)
                 urlInput.setText("")
-                refreshLists()
+                refreshSettings()
                 updateNow()
             }
         }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(8) })
@@ -306,14 +589,53 @@ class MainActivity : Activity() {
         updateStatus = text("", 13f, C.MUTED)
         page.addView(updateStatus.margins(this, top = 8))
 
-        page.addView(text("Suas regras", 18f, bold = true).margins(this, top = 28))
+        page.addView(text("Suas regras", 18f, bold = true).margins(this, top = 24))
         page.addView(text("Toque pra remover", 13f, C.MUTED).margins(this, top = 2, bottom = 8))
         rulesBox = vbox()
         page.addView(rulesBox)
+
+        page.addView(text("Sobre", 18f, bold = true).margins(this, top = 24))
+        versionText = text("", 14f, C.MUTED)
+        page.addView(versionText.margins(this, top = 4))
+        page.addView(pillButton("Procurar atualização", primary = false) {
+            versionText.text = "Procurando..."
+            Thread {
+                UpdateChecker.check(applicationContext, force = true)
+                main.post {
+                    refreshSettings(); refreshHome()
+                    if (UpdateChecker.available(this) == null) toast("Você já está na versão mais nova")
+                }
+            }.start()
+        }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(8) })
         return ScrollView(this).apply { addView(page) }
     }
 
-    private fun refreshLists() {
+    private fun refreshSettings() {
+        // DNS
+        dnsBox.removeAllViews()
+        val current = dnsProviderId
+        for (p in DnsProviders.ALL) {
+            val selected = p.id == current
+            val item = hbox().apply {
+                background = rounded(if (selected) 0x223DDC97 else C.SURFACE, 12)
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+                setOnClickListener {
+                    if (dnsProviderId != p.id) {
+                        dnsProviderId = p.id
+                        Engine.restartVpn(this@MainActivity)
+                        refreshSettings()
+                    }
+                }
+            }
+            val texts = vbox()
+            texts.addView(text((if (p.dohUrl != null) "🔒 " else "") + p.name, 15f, if (selected) C.ACCENT else C.TEXT, bold = selected))
+            texts.addView(text(p.description, 12f, C.MUTED))
+            item.addView(texts, LinearLayout.LayoutParams(0, -2, 1f))
+            if (selected) item.addView(text("✓", 18f, C.ACCENT, bold = true))
+            dnsBox.addView(item.margins(this, bottom = 8))
+        }
+
+        // Listas
         listsBox.removeAllViews()
         val enabled = Prefs.enabledLists(this).toSet()
         for (url in Prefs.allLists(this)) {
@@ -321,23 +643,22 @@ class MainActivity : Activity() {
                 background = rounded(C.SURFACE, 12)
                 setPadding(dp(14), dp(10), dp(8), dp(10))
             }
-            val name = text(prettyName(url), 14f).apply { maxLines = 2 }
-            item.addView(name, LinearLayout.LayoutParams(0, -2, 1f))
-            val sw = Switch(this).apply {
+            item.addView(text(prettyName(url), 14f).apply { maxLines = 2 }, LinearLayout.LayoutParams(0, -2, 1f))
+            item.addView(Switch(this).apply {
                 isChecked = url in enabled
                 thumbTintList = ColorStateList.valueOf(if (isChecked) C.ACCENT else C.MUTED)
                 setOnCheckedChangeListener { v, checked ->
                     (v as Switch).thumbTintList = ColorStateList.valueOf(if (checked) C.ACCENT else C.MUTED)
                     Prefs.setEnabled(this@MainActivity, url, checked)
                     Engine.rebuildMatcher(this@MainActivity)
+                    if (checked && Engine.store.load(url) == null) updateNow()
                 }
-            }
-            item.addView(sw)
+            })
             if (url !in Prefs.DEFAULT_LISTS) {
                 item.setOnLongClickListener {
                     AlertDialog.Builder(this).setTitle("Remover esta lista?").setMessage(url)
                         .setPositiveButton("Remover") { _, _ ->
-                            Prefs.removeList(this, url); refreshLists(); Engine.rebuildMatcher(this)
+                            Prefs.removeList(this, url); refreshSettings(); Engine.rebuildMatcher(this)
                         }
                         .setNegativeButton("Cancelar", null).show()
                     true
@@ -345,11 +666,11 @@ class MainActivity : Activity() {
             }
             listsBox.addView(item.margins(this, bottom = 8))
         }
-
         val last = lastUpdateMs
         updateStatus.text = if (last == 0L) "Ainda não baixei as listas" else
             "$lastUpdateStatus · ${DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(last))}"
 
+        // Regras
         rulesBox.removeAllViews()
         val rules = Engine.rules
         val all = rules.allowed.map { it to true } + rules.blocked.map { it to false }
@@ -360,11 +681,15 @@ class MainActivity : Activity() {
                 background = rounded(C.SURFACE, 12)
                 setPadding(dp(14), dp(12), dp(14), dp(12))
                 setOnClickListener {
-                    rules.remove(domain); Engine.rebuildMatcher(this@MainActivity); refreshLists()
+                    rules.remove(domain); Engine.rebuildMatcher(this@MainActivity); refreshSettings()
                 }
             }
             rulesBox.addView(t.margins(this, bottom = 8))
         }
+
+        val newer = UpdateChecker.available(this)
+        versionText.text = "Versão instalada: ${UpdateChecker.installedVersion(this)}" +
+            if (newer != null) "\nVersão nova disponível: ${newer.removePrefix("v")} (veja na tela Início)" else ""
     }
 
     private fun prettyName(url: String): String = when {
@@ -378,7 +703,7 @@ class MainActivity : Activity() {
         updateStatus.text = "Baixando listas..."
         Thread {
             ListUpdater.updateAll(applicationContext)
-            main.post { refreshLists() }
+            main.post { refreshSettings() }
         }.start()
     }
 
@@ -386,16 +711,17 @@ class MainActivity : Activity() {
         if (lastUpdateMs == 0L) Thread { ListUpdater.updateAll(applicationContext); main.post { refreshAll() } }.start()
     }
 
-    // ---------- Navegação ----------
+    // ================= Navegação =================
 
     private fun buildTabBar(): View {
         val bar = hbox().apply {
             setBackgroundColor(C.SURFACE)
-            setPadding(0, dp(6), 0, dp(6))
+            setPadding(0, dp(4), 0, dp(4))
         }
-        tabs = listOf("Início", "Registro", "Listas").mapIndexed { i, label ->
-            text(label, 14f, C.MUTED, bold = true).apply {
+        tabs = listOf("Início", "Registro", "Apps", "Números", "Ajustes").mapIndexed { i, label ->
+            text(label, 13f, C.MUTED, bold = true).apply {
                 gravity = Gravity.CENTER
+                isSingleLine = true
                 setPadding(0, dp(12), 0, dp(12))
                 setOnClickListener { showTab(i) }
                 bar.addView(this, LinearLayout.LayoutParams(0, -2, 1f))
@@ -408,15 +734,18 @@ class MainActivity : Activity() {
         currentTab = i
         pages.forEachIndexed { idx, v -> v.visibility = if (idx == i) View.VISIBLE else View.GONE }
         tabs.forEachIndexed { idx, t -> t.setTextColor(if (idx == i) C.ACCENT else C.MUTED) }
+        if (i == 2) loadApps()
         refreshAll()
     }
 
     private fun refreshAll() {
-        if (!::listsBox.isInitialized) return
+        if (!built) return
         refreshHome()
         when (currentTab) {
             1 -> refreshLog()
-            2 -> refreshLists()
+            2 -> refreshApps()
+            3 -> refreshStats()
+            4 -> refreshSettings()
         }
     }
 
@@ -434,5 +763,9 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun toast(msg: String) = android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_SHORT).show()
+    private fun openUrl(url: String) {
+        try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (_: Exception) { toast(url) }
+    }
+
+    private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
 }

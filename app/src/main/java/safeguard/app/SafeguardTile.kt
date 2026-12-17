@@ -20,21 +20,41 @@ class SafeguardTile : TileService() {
         }
     }
 
+    private val listener: () -> Unit = { render(Engine.running) }
+
     override fun onStartListening() {
+        Engine.addListener(listener)
+        render(Engine.running)
+    }
+
+    override fun onStopListening() {
+        Engine.removeListener(listener)
+    }
+
+    private fun render(on: Boolean) {
         val t = qsTile ?: return
-        t.state = if (Engine.running) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
+        t.state = if (on) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
         t.label = "Safeguard"
-        if (Build.VERSION.SDK_INT >= 29) t.subtitle = if (Engine.running) "Ligado" else "Desligado"
+        if (Build.VERSION.SDK_INT >= 29) {
+            t.subtitle = when {
+                Engine.paused -> "Pausado"
+                on -> "Ligado"
+                else -> "Desligado"
+            }
+        }
         t.updateTile()
     }
 
     override fun onClick() {
         if (Engine.running) {
+            render(false) // mostra na hora; o estado real chega pelo listener
             SafeguardVpnService.stop(this)
         } else if (VpnService.prepare(this) == null) {
             try {
+                render(true)
                 SafeguardVpnService.start(this)
             } catch (_: Exception) {
+                render(false)
                 openApp()
             }
         } else {

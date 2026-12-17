@@ -11,22 +11,31 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.VpnService
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
 import android.system.StructPollfd
 import android.util.Log
+import safeguard.app.Prefs.dnsProviderId
 import safeguard.app.Prefs.wantRunning
 import safeguard.core.Decision
 import safeguard.core.LogEntry
+import safeguard.core.UdpPacket
 import safeguard.core.UpstreamSelector
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
 import java.net.DatagramPacket
 import java.net.DatagramSocket
+import java.net.HttpURLConnection
 import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.URL
+import java.text.DateFormat
+import java.util.Date
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -34,7 +43,7 @@ import java.util.concurrent.TimeUnit
 /**
  * VPN local que só captura o tráfego de DNS: o celular acha que o DNS é 10.111.222.1,
  * e só esse endereço é roteado pra cá. Bloqueados recebem resposta vazia na hora;
- * o resto é perguntado ao DNS de verdade.
+ * o resto é perguntado ao DNS escolhido (criptografado por HTTPS, ou o da rede).
  */
 class SafeguardVpnService : VpnService() {
 
@@ -42,15 +51,22 @@ class SafeguardVpnService : VpnService() {
         private const val TAG = "Safeguard"
         const val ACTION_START = "safeguard.action.START"
         const val ACTION_STOP = "safeguard.action.STOP"
+        const val ACTION_TOGGLE = "safeguard.action.TOGGLE"
+        const val ACTION_RESTART = "safeguard.action.RESTART"
+        const val ACTION_REFRESH = "safeguard.action.REFRESH"
+        const val ACTION_PAUSE = "safeguard.action.PAUSE"
+        const val ACTION_RESUME = "safeguard.action.RESUME"
         private const val CHANNEL = "safeguard_status"
         private const val NOTIF_ID = 1
         private const val TUN_ADDRESS = "10.111.222.2"
         private const val FAKE_DNS = "10.111.222.1"
+        /** Último recurso se não der pra saber o DNS da rede. */
+        private const val LAST_RESORT_DNS = "1.1.1.1"
 
         fun start(ctx: Context) {
             ctx.wantRunning = true
             val i = Intent(ctx, SafeguardVpnService::class.java).setAction(ACTION_START)
-            if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i) else ctx.startService(i)
+            ctx.startForegroundService(i)
         }
 
         fun stop(ctx: Context) {
@@ -60,31 +76,57 @@ class SafeguardVpnService : VpnService() {
     }
 
     private var session: Session? = null
-    private val selector = UpstreamSelector(Prefs.UPSTREAM_DNS)
+    private val main = Handler(Looper.getMainLooper())
+    private val periodic = object : Runnable {
+        override fun run() {
+            Engine.saveStats()
+            Engine.notifyChanged() // contador do widget e do bloco rápido
+            if (session != null) main.postDelayed(this, 30_000)
+        }
+    }
+    private val pauseEnded = Runnable { if (session != null) showNotification() ; Engine.notifyChanged() }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) {
-            shutdown()
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return START_NOT_STICKY
+        when (intent?.action) {
+            ACTION_STOP -> { wantRunning = false; return stopAll() }
+            ACTION_TOGGLE -> {
+                // Veio do widget via startForegroundService: precisa entrar em primeiro plano mesmo pra desligar.
+                if (!tryForeground()) return START_NOT_STICKY
+                if (session != null) { wantRunning = false; return stopAll() }
+                wantRunning = true
+            }
+            ACTION_REFRESH -> { if (session != null) showNotification(); return START_STICKY }
+            ACTION_PAUSE -> { Engine.pause(this, 5); if (session != null) showNotification(); return START_STICKY }
+            ACTION_RESUME -> { Engine.resume(this); if (session != null) showNotification(); return START_STICKY }
+            ACTION_RESTART -> {
+                if (session == null) return START_NOT_STICKY
+                session?.stop()
+                session = null
+                if (!setup()) return stopAll()
+                return START_STICKY
+            }
+            null -> if (!wantRunning) { stopSelf(); return START_NOT_STICKY } // reinício pelo sistema
         }
-        // Reinício pelo sistema (intent nulo) só se o usuário ainda quer ligado.
-        if (intent == null && !wantRunning) { stopSelf(); return START_NOT_STICKY }
-        try {
-            goForeground()
-        } catch (e: Exception) {
-            // Android 12+ pode recusar serviço em primeiro plano vindo de segundo plano.
-            Log.w(TAG, "startForeground", e)
-            stopSelf()
-            return START_NOT_STICKY
-        }
-        if (session == null && !setup()) {
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return START_NOT_STICKY
-        }
+        if (!tryForeground()) return START_NOT_STICKY
+        if (session == null && !setup()) return stopAll()
         return START_STICKY
+    }
+
+    private fun tryForeground(): Boolean = try {
+        showNotification()
+        true
+    } catch (e: Exception) {
+        // Android 12+ pode recusar serviço em primeiro plano vindo de segundo plano.
+        Log.w(TAG, "startForeground", e)
+        stopSelf()
+        false
+    }
+
+    private fun stopAll(): Int {
+        shutdown()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+        return START_NOT_STICKY
     }
 
     private fun setup(): Boolean {
@@ -97,25 +139,29 @@ class SafeguardVpnService : VpnService() {
             .setBlocking(true)
             .setConfigureIntent(openAppIntent())
         try { builder.addDisallowedApplication(packageName) } catch (_: Exception) {}
+        for (pkg in Prefs.excludedApps(this)) {
+            try { builder.addDisallowedApplication(pkg) } catch (_: Exception) { /* app desinstalado */ }
+        }
         if (Build.VERSION.SDK_INT >= 29) builder.setMetered(false)
 
         val fd = try { builder.establish() } catch (e: Exception) { Log.e(TAG, "establish", e); null }
             ?: return false
-        session = try { Session(fd).also { it.start() } } catch (e: Exception) {
+        session = try { Session(fd, DnsProviders.byId(dnsProviderId)).also { it.start() } } catch (e: Exception) {
             Log.e(TAG, "session", e)
             try { fd.close() } catch (_: IOException) {}
             return false
         }
         Engine.setRunning(true)
-        SafeguardTile.refresh(this)
+        main.removeCallbacks(periodic)
+        main.postDelayed(periodic, 30_000)
         return true
     }
 
     /**
      * Uma "ligada" do bloqueio. A thread leitora é dona do tun: só ela fecha o descritor,
-     * e acorda pelo pipe [wakeW] quando a sessão é encerrada (read() bloqueado não acorda sozinho).
+     * e acorda pelo pipe quando a sessão é encerrada (read() bloqueado não acorda sozinho).
      */
-    private inner class Session(private val tun: ParcelFileDescriptor) {
+    private inner class Session(private val tun: ParcelFileDescriptor, private val provider: DnsProvider) {
         @Volatile var stopped = false
             private set
         private val wake = Os.pipe()
@@ -125,6 +171,8 @@ class SafeguardVpnService : VpnService() {
             4, 4, 30, TimeUnit.SECONDS, ArrayBlockingQueue(64), ThreadPoolExecutor.DiscardOldestPolicy(),
         )
         private val reader = Thread({ readLoop() }, "safeguard-tun")
+        private val selector = UpstreamSelector(provider.id)
+        private val cm = getSystemService(ConnectivityManager::class.java)
 
         fun start() = reader.start()
 
@@ -159,8 +207,9 @@ class SafeguardVpnService : VpnService() {
                     if (n == 0 || stopped) continue
                     when (val d = Engine.filter.handle(buf, n)) {
                         is Decision.Reply -> {
+                            val uid = ownerUid(d.query) // antes de responder, enquanto o socket do app existe
                             write(d.packet)
-                            Engine.log.add(LogEntry(System.currentTimeMillis(), d.domain, true))
+                            Engine.record(LogEntry(System.currentTimeMillis(), d.domain, true, uid))
                         }
                         is Decision.Forward -> {
                             val created = System.currentTimeMillis()
@@ -178,46 +227,89 @@ class SafeguardVpnService : VpnService() {
             }
         }
 
+        /** Qual app fez a consulta (Android 10+). -1 se não der pra saber. */
+        private fun ownerUid(q: UdpPacket): Int {
+            if (Build.VERSION.SDK_INT < 29) return -1
+            return try {
+                cm.getConnectionOwnerUid(
+                    OsConstants.IPPROTO_UDP,
+                    InetSocketAddress(InetAddress.getByAddress(q.srcIp), q.srcPort),
+                    InetSocketAddress(InetAddress.getByAddress(q.dstIp), q.dstPort),
+                )
+            } catch (_: Exception) { -1 }
+        }
+
         private fun forward(d: Decision.Forward, createdMs: Long) {
             if (stopped || UpstreamSelector.isStale(createdMs, System.currentTimeMillis())) return
-            val system = systemDnsServers()
-            var server = selector.choose(System.currentTimeMillis(), system)
-            var reply = ask(server, d.query.payload)
+            val uid = ownerUid(d.query)
+            val fallbacks = if (provider.id == DnsProviders.NETWORK) emptyList() else listOf(DnsProviders.NETWORK)
+            var target = selector.choose(System.currentTimeMillis(), fallbacks)
+            var reply = ask(target, d.query.payload)
             if (reply == null) {
-                selector.reportTimeout(server, System.currentTimeMillis())
-                val alt = selector.alternative(server, system)
+                selector.reportTimeout(target, System.currentTimeMillis())
+                val alt = selector.alternative(target, fallbacks)
                 if (alt != null && !stopped && !UpstreamSelector.isStale(createdMs, System.currentTimeMillis())) {
-                    server = alt
-                    reply = ask(server, d.query.payload)
+                    target = alt
+                    reply = ask(target, d.query.payload)
                 }
             }
             if (reply == null) return
-            selector.reportSuccess(server)
+            selector.reportSuccess(target)
             write(Engine.filter.wrapUpstreamReply(d.query, reply))
-            if (d.domain.isNotEmpty()) Engine.log.add(LogEntry(System.currentTimeMillis(), d.domain, false))
+            if (d.domain.isNotEmpty()) Engine.record(LogEntry(System.currentTimeMillis(), d.domain, false, uid))
         }
 
-        /** Pergunta a [server]; devolve a resposta ou null se não veio em 2,5 s. */
-        private fun ask(server: String, query: ByteArray): ByteArray? = try {
+        private fun ask(target: String, query: ByteArray): ByteArray? {
+            if (target == DnsProviders.NETWORK) {
+                val servers = systemDnsServers().ifEmpty { listOf(LAST_RESORT_DNS) }
+                return askUdp(servers.first(), query) ?: servers.getOrNull(1)?.let { askUdp(it, query) }
+            }
+            val url = DnsProviders.byId(target).dohUrl ?: return null
+            return askDoh(url, query)
+        }
+
+        /** DNS sobre HTTPS (RFC 8484): ninguém no caminho vê quais sites você acessa. */
+        private fun askDoh(url: String, query: ByteArray): ByteArray? = try {
+            val c = URL(url).openConnection() as HttpURLConnection
+            c.connectTimeout = 2500
+            c.readTimeout = 2500
+            c.requestMethod = "POST"
+            c.doOutput = true
+            c.setRequestProperty("Content-Type", "application/dns-message")
+            c.setRequestProperty("Accept", "application/dns-message")
+            c.setFixedLengthStreamingMode(query.size)
+            try {
+                c.outputStream.use { it.write(query) }
+                if (c.responseCode != 200) null
+                else c.inputStream.use { it.readBytes() }.takeIf { validReply(it, query) }
+            } finally { c.disconnect() }
+        } catch (e: Exception) {
+            Log.d(TAG, "doh: ${e.message}")
+            null
+        }
+
+        /** Pergunta via UDP a [server]; devolve a resposta ou null se não veio em 2,5 s. */
+        private fun askUdp(server: String, query: ByteArray): ByteArray? = try {
             DatagramSocket().use { s ->
                 protect(s)
                 s.soTimeout = 2500
-                val addr = InetAddress.getByName(server)
-                s.connect(addr, 53) // só aceita resposta desse servidor
+                s.connect(InetAddress.getByName(server), 53) // só aceita resposta desse servidor
                 s.send(DatagramPacket(query, query.size))
                 val rb = ByteArray(8192)
                 val rp = DatagramPacket(rb, rb.size)
                 while (true) {
                     s.receive(rp)
-                    // Confere o ID da consulta pra não entregar resposta trocada.
-                    if (rp.length >= 2 && rb[0] == query[0] && rb[1] == query[1]) break
+                    if (validReply(rb.copyOf(rp.length), query)) break
                 }
                 rb.copyOf(rp.length)
             }
         } catch (e: Exception) {
-            Log.d(TAG, "ask $server: ${e.message}")
+            Log.d(TAG, "udp $server: ${e.message}")
             null
         }
+
+        /** Confere o ID da consulta pra não entregar resposta trocada. */
+        private fun validReply(r: ByteArray, q: ByteArray) = r.size >= 12 && r[0] == q[0] && r[1] == q[1]
 
         private fun write(packet: ByteArray) {
             if (stopped) return
@@ -228,6 +320,7 @@ class SafeguardVpnService : VpnService() {
     /** Servidores DNS da rede de verdade (Wi-Fi ou dados), ignorando a própria VPN. */
     private fun systemDnsServers(): List<String> = try {
         val cm = getSystemService(ConnectivityManager::class.java)
+        @Suppress("DEPRECATION")
         cm.allNetworks.asSequence()
             .filter { n ->
                 val caps = cm.getNetworkCapabilities(n)
@@ -245,16 +338,16 @@ class SafeguardVpnService : VpnService() {
     private fun shutdown() {
         session?.stop()
         session = null
+        main.removeCallbacks(periodic)
+        main.removeCallbacks(pauseEnded)
+        Engine.saveStats()
         Engine.setRunning(false)
-        SafeguardTile.refresh(this)
     }
 
     override fun onRevoke() {
         // Outro app de VPN assumiu ou o usuário desligou nas configurações.
         wantRunning = false
-        shutdown()
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
+        stopAll()
     }
 
     override fun onDestroy() {
@@ -266,23 +359,36 @@ class SafeguardVpnService : VpnService() {
         this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
     )
 
-    private fun goForeground() {
+    private fun serviceIntent(action: String, code: Int) = PendingIntent.getService(
+        this, code, Intent(this, SafeguardVpnService::class.java).setAction(action), PendingIntent.FLAG_IMMUTABLE,
+    )
+
+    private fun showNotification() {
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL, "Status do bloqueio", NotificationManager.IMPORTANCE_LOW)
         )
-        val stopIntent = PendingIntent.getService(
-            this, 1, Intent(this, SafeguardVpnService::class.java).setAction(ACTION_STOP),
-            PendingIntent.FLAG_IMMUTABLE,
-        )
-        val notif = Notification.Builder(this, CHANNEL)
+        val paused = System.currentTimeMillis() < Engine.pausedUntilMs
+        val noIcon: android.graphics.drawable.Icon? = null
+        val b = Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_shield)
-            .setContentTitle("Safeguard ativo")
-            .setContentText("Bloqueando anúncios e rastreadores")
             .setContentIntent(openAppIntent())
             .setOngoing(true)
-            .addAction(Notification.Action.Builder(null as android.graphics.drawable.Icon?, "Desligar", stopIntent).build())
-            .build()
+            .setOnlyAlertOnce(true)
+        if (paused) {
+            val until = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(Engine.pausedUntilMs))
+            b.setContentTitle("Safeguard pausado")
+                .setContentText("Volta a bloquear às $until")
+                .addAction(Notification.Action.Builder(noIcon, "Retomar agora", serviceIntent(ACTION_RESUME, 3)).build())
+            main.removeCallbacks(pauseEnded)
+            main.postDelayed(pauseEnded, Engine.pausedUntilMs - System.currentTimeMillis() + 500)
+        } else {
+            b.setContentTitle("Safeguard ativo")
+                .setContentText("Bloqueando anúncios e rastreadores")
+                .addAction(Notification.Action.Builder(noIcon, "Pausar 5 min", serviceIntent(ACTION_PAUSE, 2)).build())
+        }
+        b.addAction(Notification.Action.Builder(noIcon, "Desligar", serviceIntent(ACTION_STOP, 1)).build())
+        val notif = b.build()
         if (Build.VERSION.SDK_INT >= 34) {
             startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         } else {

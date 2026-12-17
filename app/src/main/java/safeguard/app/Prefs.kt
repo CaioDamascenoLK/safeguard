@@ -13,7 +13,6 @@ object Prefs {
     val DEFAULT_LISTS = listOf(STEVENBLACK, HAGEZI_PRO, HAGEZI_TIF_MINI)
     /** Listas que vêm desligadas até o usuário ligar. */
     private val DEFAULT_OFF = setOf(HAGEZI_TIF_MINI)
-    const val UPSTREAM_DNS = "1.1.1.1"
 
     private fun sp(ctx: Context) = ctx.getSharedPreferences("safeguard", Context.MODE_PRIVATE)
 
@@ -64,4 +63,34 @@ object Prefs {
     var Context.wantRunning: Boolean
         get() = sp(this).getBoolean("wantRunning", false)
         set(v) { sp(this).edit().putBoolean("wantRunning", v).apply() }
+
+    /** Apps que passam por fora do filtro (nome do pacote). */
+    fun excludedApps(ctx: Context): Set<String> =
+        sp(ctx).getString("excluded", "")!!.split('\n').filter { it.isNotBlank() }.toSet()
+
+    fun setExcluded(ctx: Context, pkg: String, excluded: Boolean) {
+        val set = excludedApps(ctx).toMutableSet()
+        if (excluded) set.add(pkg) else set.remove(pkg)
+        sp(ctx).edit().putString("excluded", set.joinToString("\n")).apply()
+    }
+
+    var Context.dnsProviderId: String
+        get() = sp(this).getString("dns", DnsProviders.DEFAULT.id) ?: DnsProviders.DEFAULT.id
+        set(v) { sp(this).edit().putString("dns", v).apply() }
+
+    var Context.startOnBoot: Boolean
+        get() = sp(this).getBoolean("startOnBoot", true)
+        set(v) { sp(this).edit().putBoolean("startOnBoot", v).apply() }
+
+    var Context.lastVersionCheckMs: Long
+        get() = sp(this).getLong("lastVersionCheck", 0)
+        set(v) { sp(this).edit().putLong("lastVersionCheck", v).apply() }
+
+    var Context.latestTag: String
+        get() = sp(this).getString("latestTag", "") ?: ""
+        set(v) { sp(this).edit().putString("latestTag", v).apply() }
+
+    var Context.notifAsked: Boolean
+        get() = sp(this).getBoolean("notifAsked", false)
+        set(v) { sp(this).edit().putBoolean("notifAsked", v).apply() }
 }

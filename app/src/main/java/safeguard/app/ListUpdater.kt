@@ -8,8 +8,6 @@ import java.net.URL
 
 /** Baixa as listas ativas. Bloqueante: chame fora da thread principal. */
 object ListUpdater {
-    private const val MAX_BYTES = 30 * 1024 * 1024
-
     data class Result(val ok: Int, val failed: Int)
 
     @Synchronized
@@ -17,8 +15,7 @@ object ListUpdater {
         var ok = 0
         var failed = 0
         for (url in Prefs.enabledLists(ctx)) {
-            val body = download(url)
-            if (body != null && Engine.store.save(url, body)) ok++ else failed++
+            if (download(url)) ok++ else failed++
         }
         ctx.lastUpdateMs = System.currentTimeMillis()
         ctx.lastUpdateStatus = when {
@@ -30,32 +27,18 @@ object ListUpdater {
         return Result(ok, failed)
     }
 
-    private fun download(url: String): String? = try {
+    /** Baixa e salva lendo direto do download, sem montar o texto todo na memória. */
+    private fun download(url: String): Boolean = try {
         val c = URL(url).openConnection() as HttpURLConnection
         c.connectTimeout = 20_000
         c.readTimeout = 20_000
         c.setRequestProperty("User-Agent", "Safeguard")
         try {
-            if (c.responseCode != 200) null
-            else c.inputStream.use { input ->
-                val bytes = input.readNBytesCompat(MAX_BYTES)
-                String(bytes, Charsets.UTF_8)
-            }
+            c.responseCode == 200 && c.inputStream.use { Engine.store.saveStream(url, it) }
         } finally {
             c.disconnect()
         }
     } catch (_: Exception) {
-        null
-    }
-
-    private fun java.io.InputStream.readNBytesCompat(max: Int): ByteArray {
-        val out = java.io.ByteArrayOutputStream()
-        val buf = ByteArray(64 * 1024)
-        while (out.size() < max) {
-            val n = read(buf)
-            if (n < 0) break
-            out.write(buf, 0, n)
-        }
-        return out.toByteArray()
+        false
     }
 }
