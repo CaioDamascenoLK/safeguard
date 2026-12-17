@@ -93,4 +93,8 @@ object Prefs {
     var Context.notifAsked: Boolean
         get() = sp(this).getBoolean("notifAsked", false)
         set(v) { sp(this).edit().putBoolean("notifAsked", v).apply() }
+
+    var Context.crtEffect: Boolean
+        get() = sp(this).getBoolean("crt", false)
+        set(v) { sp(this).edit().putBoolean("crt", v).apply() }
 }

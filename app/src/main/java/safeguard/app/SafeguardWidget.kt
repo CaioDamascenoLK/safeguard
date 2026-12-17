@@ -31,7 +31,7 @@ class SafeguardWidget : AppWidgetProvider() {
             val on = Engine.running
             val paused = Engine.paused
             val today = Engine.blockedToday()
-            v.setTextViewText(R.id.widget_status, when { paused -> "Pausado"; on -> "Protegido"; else -> "Desligado" })
+            v.setTextViewText(R.id.widget_status, when { paused -> "[ PAUSADO ]"; on -> "[ PROTEGIDO ]"; else -> "[ DESLIGADO ]" })
             v.setTextColor(R.id.widget_status, if (on && !paused) C.ACCENT else C.TEXT)
             v.setTextViewText(R.id.widget_count, "${NumberFormat.getIntegerInstance().format(today)} bloqueados hoje")
             v.setInt(R.id.widget_icon, "setColorFilter", if (on && !paused) C.ACCENT else C.MUTED)

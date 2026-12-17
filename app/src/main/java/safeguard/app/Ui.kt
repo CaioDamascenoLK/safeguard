@@ -9,26 +9,35 @@ import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.TextView
 
-/** Pequenos atalhos pra montar a interface em código, sem bibliotecas. */
+/** Paleta do tema terminal. */
 object C {
-    const val BG = 0xFF0E1116.toInt()
-    const val SURFACE = 0xFF171B22.toInt()
-    const val SURFACE2 = 0xFF222833.toInt()
-    const val ACCENT = 0xFF3DDC97.toInt()
-    const val TEXT = 0xFFE8ECF1.toInt()
-    const val MUTED = 0xFF8A94A3.toInt()
-    const val DANGER = 0xFFFF6B6B.toInt()
+    const val BG = 0xFF050806.toInt()
+    const val SURFACE = 0xFF0A110C.toInt()
+    const val SURFACE2 = 0xFF102017.toInt()
+    const val TITLE_BAR = 0xFF123B21.toInt()
+    const val BORDER = 0xFF1F5C33.toInt()
+    const val ACCENT = 0xFF3BFF7A.toInt()
+    const val TITLE_TEXT = 0xFF7DFFAA.toInt()
+    const val TEXT = 0xFFC8F5D6.toInt()
+    const val MUTED = 0xFF2E9A55.toInt()
+    const val DANGER = 0xFFFF5F5F.toInt()
 }
+
+val MONO: Typeface = Typeface.MONOSPACE
+val MONO_BOLD: Typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
 
 fun Context.dp(v: Int): Int = (v * resources.displayMetrics.density + 0.5f).toInt()
 
-fun Context.text(s: CharSequence, size: Float = 15f, color: Int = C.TEXT, bold: Boolean = false) =
+fun Context.text(s: CharSequence, size: Float = 14f, color: Int = C.TEXT, bold: Boolean = false) =
     TextView(this).apply {
         text = s
         textSize = size
         setTextColor(color)
-        if (bold) typeface = Typeface.DEFAULT_BOLD
+        typeface = if (bold) MONO_BOLD else MONO
     }
+
+/** Linha de "comando" usada como subtítulo das telas. */
+fun Context.prompt(cmd: String) = text("root@safeguard:~$ $cmd", 12f, C.MUTED)
 
 fun Context.vbox(padding: Int = 0) = LinearLayout(this).apply {
     orientation = LinearLayout.VERTICAL
@@ -41,18 +50,40 @@ fun Context.hbox() = LinearLayout(this).apply {
     gravity = Gravity.CENTER_VERTICAL
 }
 
-fun Context.rounded(color: Int, radiusDp: Int = 14) = GradientDrawable().apply {
+/** Painel quadrado com borda verde fina (o "radiusDp" foi mantido só por compatibilidade). */
+fun Context.rounded(color: Int, @Suppress("UNUSED_PARAMETER") radiusDp: Int = 0) = GradientDrawable().apply {
     setColor(color)
-    cornerRadius = dp(radiusDp).toFloat()
+    setStroke(dp(1), C.BORDER)
 }
 
+/** Botão no estilo "> comando". */
 fun Context.pillButton(label: String, primary: Boolean = true, onClick: () -> Unit) = text(
-    label, 15f, if (primary) C.BG else C.TEXT, bold = true,
+    "> $label", 13f, if (primary) C.ACCENT else C.MUTED, bold = primary,
 ).apply {
     gravity = Gravity.CENTER
-    background = rounded(if (primary) C.ACCENT else C.SURFACE2, 24)
-    setPadding(dp(18), dp(12), dp(18), dp(12))
+    background = GradientDrawable().apply {
+        setColor(if (primary) 0x143BFF7A else C.SURFACE)
+        setStroke(dp(1), if (primary) C.ACCENT else C.BORDER)
+    }
+    setPadding(dp(14), dp(10), dp(14), dp(10))
     setOnClickListener { onClick() }
+}
+
+/** Janela de "sistema antigo": barra de título com nome do arquivo e os botõezinhos _ □ x. */
+fun Context.window(title: String, content: View): LinearLayout {
+    val w = vbox().apply {
+        background = GradientDrawable().apply { setColor(C.SURFACE); setStroke(dp(1), C.BORDER) }
+        setPadding(dp(1), dp(1), dp(1), dp(1))
+    }
+    val bar = hbox().apply {
+        setBackgroundColor(C.TITLE_BAR)
+        setPadding(dp(10), dp(5), dp(10), dp(5))
+    }
+    bar.addView(text(title, 12f, C.TITLE_TEXT), LinearLayout.LayoutParams(0, -2, 1f))
+    bar.addView(text("_ □ x", 12f, C.TITLE_TEXT))
+    w.addView(bar, LinearLayout.LayoutParams(-1, -2))
+    w.addView(content, LinearLayout.LayoutParams(-1, 0, 1f))
+    return w
 }
 
 fun View.margins(ctx: Context, top: Int = 0, bottom: Int = 0, start: Int = 0, end: Int = 0): View {

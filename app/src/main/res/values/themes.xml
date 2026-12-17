@@ -1,11 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="bg">#0E1116</color>
-    <color name="surface">#171B22</color>
-    <color name="accent">#3DDC97</color>
-    <color name="text">#E8ECF1</color>
-    <color name="muted">#8A94A3</color>
-    <color name="danger">#FF6B6B</color>
+    <color name="bg">#050806</color>
+    <color name="surface">#0A110C</color>
+    <color name="accent">#3BFF7A</color>
+    <color name="text">#C8F5D6</color>
+    <color name="muted">#2E9A55</color>
+    <color name="danger">#FF5F5F</color>
+    <color name="border">#1F5C33</color>
 
     <style name="Theme.Safeguard" parent="android:Theme.Material.NoActionBar">
         <item name="android:colorPrimary">@color/accent</item>
