@@ -28,7 +28,7 @@
             android:layout_height="wrap_content"
             android:text="Safeguard"
             android:textColor="@color/text"
-            android:fontFamily="monospace"
+            android:fontFamily="sans-serif-medium"
             android:textSize="15sp"
             android:textStyle="bold" />
 
@@ -36,7 +36,6 @@
             android:id="@+id/widget_count"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:fontFamily="monospace"
             android:textColor="@color/muted"
             android:textSize="12sp" />
     </LinearLayout>

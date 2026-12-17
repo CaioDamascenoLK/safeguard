@@ -166,13 +166,13 @@ class DotMatrixView(ctx: Context, private val kind: Kind, cellDp: Float) : View(
         val t = (now % 1_000_000L).toFloat()
 
         val on: BooleanArray
-        var r0 = 59f; var g0 = 255f; var b0 = 122f
+        var r0 = 93f; var g0 = 255f; var b0 = 160f
         if (kind == Kind.SKULL) {
             laughLevel = max(0f, laughLevel - dt * 0.55f)
             val k = if (laughLevel > 0f) min(1f, laughLevel * 1.6f) else 0f
             val e = k * k * (3f - 2f * k)
             on = buildSkull(e, t)
-            r0 = lerp(59f, 255f, e); g0 = lerp(255f, 95f, e); b0 = lerp(122f, 95f, e)
+            r0 = lerp(93f, 255f, e); g0 = lerp(255f, 107f, e); b0 = lerp(160f, 107f, e)
         } else {
             on = staticOn
             if (state == State.OFF) { r0 = 140f; g0 = 150f; b0 = 145f }

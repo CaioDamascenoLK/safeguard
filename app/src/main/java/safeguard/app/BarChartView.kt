@@ -13,7 +13,7 @@ class BarChartView(ctx: Context) : View(ctx) {
 
     private val bar = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = C.ACCENT }
     private val barToday = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = C.ACCENT }
-    private val barDim = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x553DDC97 }
+    private val barDim = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x555DFFA0 }
     private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = C.MUTED
         textAlign = Paint.Align.CENTER

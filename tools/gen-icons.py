@@ -41,7 +41,7 @@ def circles(cells, ox, oy, step, rad):
     return "".join(f"M{ox+c*step+step/2-rad:.2f},{oy+r*step+step/2:.2f}a{rad:.2f},{rad:.2f} 0 1,0 {2*rad:.2f},0"
                    f"a{rad:.2f},{rad:.2f} 0 1,0 {-2*rad:.2f},0" for r, c in cells)
 
-def vector(size, cols, rows, step, rad, color="#FF3BFF7A", dim_alpha="0.55"):
+def vector(size, cols, rows, step, rad, color="#FF5DFFA0", dim_alpha="0.55"):
     g, rim = grid(cols, rows)
     ox, oy = size/2 - cols*step/2, size/2 - rows*step/2
     bright = [(r, c) for r in range(rows) for c in range(cols) if g[r, c] and rim[r, c]]
