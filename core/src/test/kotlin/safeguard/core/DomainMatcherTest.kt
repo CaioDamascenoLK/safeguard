@@ -57,4 +57,17 @@ class DomainMatcherTest {
         assertTrue(m.isBlocked("A.ADS.X.COM."))
         assertFalse(m.isBlocked("good.ads.x.com"))
     }
+
+    @Test fun learnedBlocksLikeLists() {
+        val m = DomainMatcher.ofNormalized(emptySet(), emptySet(), emptySet(), learned = setOf("ads.new.io"))
+        assertTrue(m.isBlocked("x.ads.new.io"))
+    }
+
+    @Test fun exceptionsBeatListsAndLearnedButNotUserBlock() {
+        val m = DomainMatcher.ofNormalized(setOf("cdn.site.com"), emptySet(), setOf("evil.site.com"),
+            learned = setOf("img.site.com"), exceptions = setOf("site.com"))
+        assertFalse(m.isBlocked("cdn.site.com"))
+        assertFalse(m.isBlocked("img.site.com"))
+        assertTrue(m.isBlocked("evil.site.com"))
+    }
 }

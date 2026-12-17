@@ -7,22 +7,25 @@ fun normalizeDomain(d: String): String = d.trim().lowercase().trimEnd('.')
  * Decide se um domínio deve ser bloqueado, olhando do mais específico pro mais geral
  * (`a.ads.x.com`, `ads.x.com`, `x.com`, `com`):
  * - a primeira regra do usuário encontrada decide ([allowed] libera, [userBlocked] bloqueia);
- * - sem regra do usuário, bloqueia se algum nível estiver nas listas ([blocked]).
+ * - sem regra do usuário, as exceções do catálogo liberam;
+ * - senão, bloqueia se algum nível estiver nas listas ([blocked]) ou nos aprendidos ([learned]).
  * Assim, liberar `x.com` não anula um bloqueio manual de `ads.x.com`.
  */
 class DomainMatcher private constructor(
     private val blocked: Set<String>,
     private val allowed: Set<String>,
     private val userBlocked: Set<String>,
-    @Suppress("UNUSED_PARAMETER") marker: Unit,
+    private val learned: Set<String>,
+    private val exceptions: Set<String>,
 ) {
     constructor(blocked: Set<String>, allowed: Set<String>, userBlocked: Set<String> = emptySet()) :
-        this(norm(blocked), norm(allowed), norm(userBlocked), Unit)
+        this(norm(blocked), norm(allowed), norm(userBlocked), emptySet(), emptySet())
 
     companion object {
         /** Usa os conjuntos como estão (já normalizados), sem copiar: economiza memória com listas grandes. */
-        fun ofNormalized(blocked: Set<String>, allowed: Set<String>, userBlocked: Set<String>) =
-            DomainMatcher(blocked, allowed, userBlocked, Unit)
+        fun ofNormalized(blocked: Set<String>, allowed: Set<String>, userBlocked: Set<String>,
+                         learned: Set<String> = emptySet(), exceptions: Set<String> = emptySet()) =
+            DomainMatcher(blocked, allowed, userBlocked, learned, exceptions)
 
         private fun norm(s: Set<String>): Set<String> = s.mapTo(HashSet(s.size * 2)) { normalizeDomain(it) }
     }
@@ -31,14 +34,16 @@ class DomainMatcher private constructor(
         val d = normalizeDomain(domain)
         if (d.isEmpty()) return false
         var listHit = false
+        var exceptionHit = false
         var i = 0
         while (true) {
             val level = d.substring(i)
             if (level in allowed) return false
             if (level in userBlocked) return true
-            if (!listHit && level in blocked) listHit = true
+            if (!exceptionHit && level in exceptions) exceptionHit = true
+            if (!listHit && (level in blocked || level in learned)) listHit = true
             val dot = d.indexOf('.', i)
-            if (dot < 0) return listHit
+            if (dot < 0) return listHit && !exceptionHit
             i = dot + 1
         }
     }
