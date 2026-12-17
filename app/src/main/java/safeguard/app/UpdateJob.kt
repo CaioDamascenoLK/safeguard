@@ -12,6 +12,8 @@ class UpdateJob : JobService() {
     override fun onStartJob(params: JobParameters): Boolean {
         Thread {
             ListUpdater.updateAll(applicationContext)
+            UpdateChecker.check(applicationContext)
+            AutoUpdater.run(applicationContext)
             jobFinished(params, false)
         }.start()
         return true

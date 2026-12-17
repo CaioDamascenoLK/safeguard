@@ -2,6 +2,7 @@ package safeguard.app
 
 import android.content.Context
 import safeguard.app.Prefs.lastVersionCheckMs
+import safeguard.app.Prefs.latestApkUrl
 import safeguard.app.Prefs.latestTag
 import safeguard.core.Versions
 import java.net.HttpURLConnection
@@ -36,6 +37,8 @@ object UpdateChecker {
                 if (c.responseCode == 200) {
                     val body = c.inputStream.bufferedReader().use { it.readText() }
                     Regex("\"tag_name\"\\s*:\\s*\"([^\"]+)\"").find(body)?.let { ctx.latestTag = it.groupValues[1] }
+                    Regex("\"browser_download_url\"\\s*:\\s*\"(https://github\\.com/CaioDamascenoLK/safeguard/releases/download/[^\"]+\\.apk)\"")
+                        .find(body)?.let { ctx.latestApkUrl = it.groupValues[1] }
                 }
             } finally { c.disconnect() }
             ctx.lastVersionCheckMs = System.currentTimeMillis()

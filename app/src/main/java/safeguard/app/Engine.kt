@@ -5,6 +5,9 @@ import android.content.Intent
 import android.os.Handler
 import android.os.Looper
 import safeguard.core.BlocklistParser
+import safeguard.core.Catalog
+import safeguard.core.Domains
+import safeguard.core.Learner
 import safeguard.core.DnsFilter
 import safeguard.core.DomainMatcher
 import safeguard.core.ListStore
@@ -22,6 +25,10 @@ object Engine {
     lateinit var store: ListStore; private set
     lateinit var rules: UserRules; private set
     lateinit var stats: Stats; private set
+    lateinit var learner: Learner; private set
+    @Volatile var catalog: Catalog = Catalog(emptyList(), emptyList(), emptyList()); private set
+    @Volatile var learnedCount = 0
+        private set
     val log = QueryLog()
     val filter = DnsFilter(DomainMatcher(emptySet(), emptySet()))
 
@@ -35,6 +42,8 @@ object Engine {
     private val worker = Executors.newSingleThreadExecutor()
     private var fallback: Set<String> = emptySet()
     private lateinit var statsFile: File
+    private lateinit var learnerFile: File
+    private lateinit var catalogFile: File
     private lateinit var app: Context
 
     fun init(ctx: Context) {
@@ -42,6 +51,13 @@ object Engine {
         store = ListStore(File(app.filesDir, "lists"))
         rules = UserRules(File(app.filesDir, "rules"))
         statsFile = File(app.filesDir, "stats.txt")
+        learnerFile = File(app.filesDir, "learner.txt")
+        catalogFile = File(app.filesDir, "catalog.txt")
+        catalog = (if (catalogFile.exists()) Catalog.parse(catalogFile.readText()) else null)
+            ?: Catalog.parse(app.assets.open("catalog.txt").bufferedReader().use { it.readText() })!!
+        learner = try {
+            if (learnerFile.exists()) Learner.parse(learnerFile.readText()) else Learner()
+        } catch (_: Exception) { Learner() }
         stats = try {
             if (statsFile.exists()) Stats.parse(statsFile.readText(), ZoneId.systemDefault()) else Stats(ZoneId.systemDefault())
         } catch (_: Exception) { Stats(ZoneId.systemDefault()) }
@@ -54,9 +70,15 @@ object Engine {
         val app = ctx.applicationContext
         worker.execute {
             // Sem cópias extras: o conjunto das listas já sai normalizado do ListStore.
-            val blocked = store.loadAll(Prefs.enabledLists(app), fallback)
-            filter.matcher = DomainMatcher.ofNormalized(blocked, rules.allowed, rules.blocked)
-            blockedDomainCount = blocked.size + rules.blocked.size
+            val enabled = Prefs.enabledLists(app)
+            val urls = if (enabled.isEmpty()) enabled else enabled + catalog.extraUrls
+            val blocked = store.loadAll(urls, fallback)
+            val exceptions = HashSet<String>()
+            for (u in catalog.allowUrls) store.load(u)?.let { exceptions.addAll(it) }
+            val learned = learner.learnedDomains()
+            filter.matcher = DomainMatcher.ofNormalized(blocked, rules.allowed, rules.blocked, learned, exceptions)
+            blockedDomainCount = blocked.size + rules.blocked.size + learned.size
+            learnedCount = learned.size
             notifyChanged()
         }
     }
@@ -67,13 +89,44 @@ object Engine {
     fun record(e: LogEntry) {
         log.add(e)
         stats.record(e.timeMs, e.domain, e.uid, e.blocked)
+        val info = if (::app.isInitialized && e.uid >= android.os.Process.FIRST_APPLICATION_UID) Apps.forUid(app, e.uid) else null
+        val tokens = if (info != null) Domains.appTokens(info.label, info.pkg) else emptySet()
+        if (learner.observe(e.domain, e.uid, e.blocked, e.timeMs, tokens)) scheduleRebuild()
     }
+
+    /** Várias mudanças do aprendizado em sequência viram uma reconstrução só. */
+    private var rebuildPending = false
+    private fun scheduleRebuild() {
+        synchronized(this) { if (rebuildPending) return; rebuildPending = true }
+        main.postDelayed({
+            synchronized(this) { rebuildPending = false }
+            rebuildMatcher(app)
+        }, 2000)
+    }
+
+    /** Novo catálogo baixado e válido: guarda e passa a usar. */
+    fun setCatalog(text: String): Boolean {
+        val c = Catalog.parse(text) ?: return false
+        try { catalogFile.writeText(text) } catch (_: Exception) {}
+        catalog = c
+        return true
+    }
+
+    // ---------- Ações do usuário sobre o aprendizado ----------
+
+    fun acceptBlockSuggestion(ctx: Context, domain: String) { rules.block(domain); learner.dismiss(domain); rebuildMatcher(ctx) }
+    fun acceptAllowSuggestion(ctx: Context, domain: String) { rules.allow(domain); learner.dismiss(domain); rebuildMatcher(ctx) }
+    fun undoLearned(ctx: Context, domain: String) { learner.undo(domain); rebuildMatcher(ctx) }
+    fun dismissSuggestion(domain: String) { learner.dismiss(domain); notifyChanged() }
 
     fun saveStats() {
         try {
             val tmp = File(statsFile.parentFile, "stats.tmp")
             tmp.writeText(stats.serialize())
             tmp.renameTo(statsFile)
+            val lt = File(learnerFile.parentFile, "learner.tmp")
+            lt.writeText(learner.serialize())
+            lt.renameTo(learnerFile)
         } catch (_: Exception) {}
     }
 

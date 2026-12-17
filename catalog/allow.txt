@@ -1,0 +1,16 @@
+# Exceções do Safeguard: domínios que algumas listas bloqueiam por engano e que quebram
+# funções importantes. Um domínio por linha (vale pros subdomínios).
+
+# Teste de internet do Android (sem ele o celular acha que o Wi-Fi não tem internet)
+connectivitycheck.gstatic.com
+connectivitycheck.android.com
+clients3.google.com
+# Notificações push (WhatsApp, bancos, quase todo app)
+mtalk.google.com
+fcm.googleapis.com
+android.clients.google.com
+# Play Store e atualizações
+play.googleapis.com
+dl.google.com
+# Histórico do YouTube
+s.youtube.com

@@ -138,7 +138,11 @@ class MainActivity : Activity() {
         Engine.addListener(onEngineChange)
         refreshAll()
         main.post(ticker)
-        Thread { UpdateChecker.check(applicationContext); main.post { refreshHome() } }.start()
+        Thread {
+            UpdateChecker.check(applicationContext)
+            main.post { refreshHome() }
+            AutoUpdater.run(applicationContext)
+        }.start()
     }
 
     override fun onPause() {
@@ -708,7 +712,7 @@ class MainActivity : Activity() {
                     if (checked && Engine.store.load(url) == null) updateNow()
                 }
             })
-            if (url !in Prefs.DEFAULT_LISTS) {
+            if (Prefs.isCustom(url)) {
                 item.setOnLongClickListener {
                     AlertDialog.Builder(this).setTitle("Remover esta lista?").setMessage(url)
                         .setPositiveButton("Remover") { _, _ ->
@@ -746,12 +750,7 @@ class MainActivity : Activity() {
             if (newer != null) "\nVersão nova disponível: ${newer.removePrefix("v")} (veja na tela Início)" else ""
     }
 
-    private fun prettyName(url: String): String = when {
-        "StevenBlack" in url -> "StevenBlack (anúncios + malware)"
-        url == Prefs.HAGEZI_PRO -> "HaGeZi Pro (anúncios + rastreadores)"
-        url == Prefs.HAGEZI_TIF_MINI -> "HaGeZi TIF Mini (golpes, phishing e malware)"
-        else -> url.removePrefix("https://").removePrefix("http://")
-    }
+    private fun prettyName(url: String): String = Prefs.listName(url)
 
     private fun updateNow() {
         updateStatus.text = "Baixando listas..."

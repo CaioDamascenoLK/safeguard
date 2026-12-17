@@ -1,0 +1,26 @@
+# Bloqueios extras do Safeguard: redes de anúncio de apps e jogos que vale garantir
+# mesmo se alguma lista grande deixar passar. Um domínio por linha (vale pros subdomínios).
+doubleclick.net
+googlesyndication.com
+googleadservices.com
+admob.com
+applovin.com
+applvn.com
+unityads.unity3d.com
+vungle.com
+liftoff.io
+liftoff-creatives.io
+inmobi.com
+adcolony.com
+chartboost.com
+supersonicads.com
+mintegral.com
+rayjump.com
+pangle.io
+pangleglobal.com
+smaato.net
+fyber.com
+ironsrc.mobi
+tapjoy.com
+moloco.com
+bidmachine.io

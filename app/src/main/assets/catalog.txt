@@ -1,0 +1,13 @@
+# Catálogo de listas do Safeguard.
+# Todo Safeguard lê este arquivo uma vez por dia e segue o que estiver aqui.
+# Formato:
+#   list|id|nome|url|on/off   lista recomendada (on = ligada por padrão)
+#   extra|url                 bloqueios extras mantidos pelo Safeguard
+#   allow|url                 exceções: domínios que nunca devem ser bloqueados
+
+list|stevenblack|StevenBlack (anúncios + malware)|https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts|on
+list|hagezi-pro|HaGeZi Pro (anúncios + rastreadores)|https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/adblock/pro.txt|on
+list|hagezi-tif-mini|HaGeZi TIF Mini (golpes, phishing e malware)|https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/adblock/tif.mini.txt|off
+
+extra|https://raw.githubusercontent.com/CaioDamascenoLK/safeguard/main/catalog/extra.txt
+allow|https://raw.githubusercontent.com/CaioDamascenoLK/safeguard/main/catalog/allow.txt
