@@ -37,4 +37,24 @@ class DomainMatcherTest {
     @Test fun normalizeLowercasesAndStripsDot() {
         assertEquals("a.b.com", normalizeDomain(" A.B.Com. "))
     }
+
+    @Test fun userBlockOfSubdomainBeatsBroaderAllow() {
+        val m = DomainMatcher(emptySet(), setOf("example.com"), userBlocked = setOf("ads.example.com"))
+        assertTrue(m.isBlocked("ads.example.com"))
+        assertTrue(m.isBlocked("x.ads.example.com"))
+        assertFalse(m.isBlocked("www.example.com"))
+    }
+
+    @Test fun moreSpecificAllowBeatsUserBlock() {
+        val m = DomainMatcher(emptySet(), setOf("good.ads.x.com"), userBlocked = setOf("ads.x.com"))
+        assertFalse(m.isBlocked("good.ads.x.com"))
+        assertTrue(m.isBlocked("bad.ads.x.com"))
+    }
+
+    @Test fun ofNormalizedMatchesLikeNormalConstructor() {
+        val set = hashSetOf("ads.x.com")
+        val m = DomainMatcher.ofNormalized(set, setOf("good.ads.x.com"), emptySet())
+        assertTrue(m.isBlocked("A.ADS.X.COM."))
+        assertFalse(m.isBlocked("good.ads.x.com"))
+    }
 }

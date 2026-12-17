@@ -53,4 +53,15 @@ class ListStoreTest {
         r2.remove("good.com")
         assertEquals(setOf("bad.com"), UserRules(dir).allowed)
     }
+
+    @Test fun loadAllWithNoListsEnabledIsEmptyNotFallback() {
+        assertEquals(emptySet<String>(), ListStore(dir).loadAll(emptyList(), setOf("f.com")))
+    }
+
+    @Test fun saveStreamParsesWithoutBuildingString() {
+        val store = ListStore(dir)
+        assertTrue(store.saveStream(url, "0.0.0.0 a.com\n||b.com^\n".byteInputStream()))
+        assertFalse(store.saveStream(url, "<html></html>".byteInputStream()))
+        assertEquals(setOf("a.com", "b.com"), store.load(url))
+    }
 }

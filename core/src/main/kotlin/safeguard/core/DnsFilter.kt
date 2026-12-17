@@ -10,13 +10,16 @@ sealed interface Decision {
     object Ignore : Decision
 }
 
-class DnsFilter(@Volatile var matcher: DomainMatcher) {
+class DnsFilter(@Volatile var matcher: DomainMatcher, private val clock: () -> Long = System::currentTimeMillis) {
+    /** Enquanto o relógio estiver antes disso, nada é bloqueado (botão "pausar"). */
+    @Volatile var pausedUntilMs: Long = 0L
+
 
     fun handle(buf: ByteArray, len: Int): Decision {
         val udp = Packets.parseIpv4Udp(buf, len) ?: return Decision.Ignore
         if (udp.dstPort != 53) return Decision.Ignore
         val q = Dns.parseQuestion(udp.payload) ?: return Decision.Forward(udp, "")
-        if (!matcher.isBlocked(q.name)) return Decision.Forward(udp, q.name)
+        if (clock() < pausedUntilMs || !matcher.isBlocked(q.name)) return Decision.Forward(udp, q.name)
         val reply = UdpPacket(udp.dstIp, udp.srcIp, udp.dstPort, udp.srcPort, Dns.blockedResponse(udp.payload, q))
         return Decision.Reply(Packets.buildIpv4Udp(reply), q.name)
     }

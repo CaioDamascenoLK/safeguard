@@ -67,4 +67,13 @@ class DnsFilterTest {
         val pkt = queryPacket("ads.example.com")
         assertTrue(filter.handle(pkt, pkt.size) is Decision.Forward)
     }
+
+    @Test fun pausedFilterForwardsEvenBlockedDomains() {
+        val f = DnsFilter(DomainMatcher(setOf("ads.example.com"), emptySet())) { 1_000L }
+        f.pausedUntilMs = 2_000L
+        val pkt = queryPacket("ads.example.com")
+        assertTrue(f.handle(pkt, pkt.size) is Decision.Forward)
+        f.pausedUntilMs = 500L
+        assertTrue(f.handle(pkt, pkt.size) is Decision.Reply)
+    }
 }

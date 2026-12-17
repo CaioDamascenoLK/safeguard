@@ -3,7 +3,7 @@ package safeguard.core
 import java.time.Instant
 import java.time.ZoneId
 
-data class LogEntry(val timeMs: Long, val domain: String, val blocked: Boolean)
+data class LogEntry(val timeMs: Long, val domain: String, val blocked: Boolean, val uid: Int = -1)
 
 /** Registro das últimas consultas + contagem de bloqueios. Seguro para várias threads. */
 class QueryLog(private val capacity: Int = 500) {

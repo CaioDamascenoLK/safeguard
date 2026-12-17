@@ -14,8 +14,13 @@ class ListStore(private val dir: File) {
     }
 
     /** Salva a lista se ela tiver pelo menos um domínio. Devolve false (sem mexer no disco) caso contrário. */
-    fun save(url: String, body: String): Boolean {
-        val domains = BlocklistParser.parse(body.lineSequence())
+    fun save(url: String, body: String): Boolean = write(url, BlocklistParser.parse(body.lineSequence()))
+
+    /** Igual a [save], mas lê direto do download, sem montar o texto inteiro na memória. */
+    fun saveStream(url: String, input: java.io.InputStream): Boolean =
+        write(url, input.bufferedReader().useLines { BlocklistParser.parse(it) })
+
+    private fun write(url: String, domains: Set<String>): Boolean {
         if (domains.isEmpty()) return false
         val target = fileFor(url)
         val tmp = File(dir, target.name + ".tmp")
@@ -30,12 +35,13 @@ class ListStore(private val dir: File) {
         return f.bufferedReader().useLines { BlocklistParser.parse(it) }
     }
 
-    /** Junta todas as listas salvas. Se nenhuma existir ainda, usa [fallback]. */
-    fun loadAll(urls: List<String>, fallback: Set<String>): Set<String> {
+    /** Junta todas as listas salvas. Se nenhuma foi baixada ainda, usa [fallback]. Sem listas ativas, nada. */
+    fun loadAll(urls: List<String>, fallback: Set<String>): HashSet<String> {
+        if (urls.isEmpty()) return HashSet()
         val out = HashSet<String>()
         var any = false
         for (u in urls) load(u)?.let { out.addAll(it); any = true }
-        return if (any) out else fallback
+        return if (any) out else HashSet(fallback)
     }
 }
 
