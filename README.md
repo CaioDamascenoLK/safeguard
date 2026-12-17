@@ -25,6 +25,10 @@ O Safeguard cria uma VPN local que só enxerga as consultas de DNS (o "catálogo
   - [HaGeZi TIF Mini](https://github.com/hagezi/dns-blocklists): golpes, phishing e malware (desligada, ligue na aba Listas se quiser).
 - Se o download de uma lista falhar, ele continua usando a última versão boa.
 
+## Visual
+
+Tema de terminal hacker: cada tela é uma janela de sistema antigo, tudo em fonte monoespaçada e verde. O escudo da tela Início é uma matriz de pontos que respira quando o bloqueio está ligado, e no Registro uma caveira de pontos dá risada a cada anúncio barrado. Em Ajustes dá pra ligar um efeito de monitor antigo (linhas de CRT).
+
 ## Telas
 
 - **Início:** liga e desliga, mostra quantos anúncios foram bloqueados hoje e tem o botão **Pausar 5 min** pra quando algo quebrar e você só quiser usar rapidinho.
