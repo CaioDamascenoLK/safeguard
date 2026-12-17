@@ -22,6 +22,7 @@ import android.util.Log
 import safeguard.app.Prefs.dnsProviderId
 import safeguard.app.Prefs.wantRunning
 import safeguard.core.Decision
+import safeguard.core.Dns
 import safeguard.core.LogEntry
 import safeguard.core.UdpPacket
 import safeguard.core.UpstreamSelector
@@ -62,6 +63,8 @@ class SafeguardVpnService : VpnService() {
         private const val FAKE_DNS = "10.111.222.1"
         /** Último recurso se não der pra saber o DNS da rede. */
         private const val LAST_RESORT_DNS = "1.1.1.1"
+        /** MTU 1500 menos cabeçalhos IPv4 (20) e UDP (8). */
+        private const val MAX_DNS_REPLY = 1472
 
         fun start(ctx: Context) {
             ctx.wantRunning = true
@@ -95,14 +98,18 @@ class SafeguardVpnService : VpnService() {
                 if (session != null) { wantRunning = false; return stopAll() }
                 wantRunning = true
             }
-            ACTION_REFRESH -> { if (session != null) showNotification(); return START_STICKY }
-            ACTION_PAUSE -> { Engine.pause(this, 5); if (session != null) showNotification(); return START_STICKY }
-            ACTION_RESUME -> { Engine.resume(this); if (session != null) showNotification(); return START_STICKY }
-            ACTION_RESTART -> {
-                if (session == null) return START_NOT_STICKY
-                session?.stop()
-                session = null
-                if (!setup()) return stopAll()
+            ACTION_REFRESH, ACTION_PAUSE, ACTION_RESUME, ACTION_RESTART -> {
+                if (session == null) { stopSelf(); return START_NOT_STICKY } // nada ligado: não fica vivo à toa
+                when (intent.action) {
+                    ACTION_PAUSE -> Engine.pause(this, 5) // o Engine pede o REFRESH da notificação
+                    ACTION_RESUME -> Engine.resume(this)
+                    ACTION_REFRESH -> showNotification()
+                    ACTION_RESTART -> {
+                        session?.stop()
+                        session = null
+                        if (!setup()) { wantRunning = false; return stopAll() }
+                    }
+                }
                 return START_STICKY
             }
             null -> if (!wantRunning) { stopSelf(); return START_NOT_STICKY } // reinício pelo sistema
@@ -248,14 +255,14 @@ class SafeguardVpnService : VpnService() {
             if (reply == null) {
                 selector.reportTimeout(target, System.currentTimeMillis())
                 val alt = selector.alternative(target, fallbacks)
-                if (alt != null && !stopped && !UpstreamSelector.isStale(createdMs, System.currentTimeMillis())) {
+                if (alt != null && !stopped) {
                     target = alt
                     reply = ask(target, d.query.payload)
                 }
             }
             if (reply == null) return
             selector.reportSuccess(target)
-            write(Engine.filter.wrapUpstreamReply(d.query, reply))
+            write(Engine.filter.wrapUpstreamReply(d.query, Dns.fitReply(reply, d.query.payload, MAX_DNS_REPLY)))
             if (d.domain.isNotEmpty()) Engine.record(LogEntry(System.currentTimeMillis(), d.domain, false, uid))
         }
 
@@ -271,18 +278,22 @@ class SafeguardVpnService : VpnService() {
         /** DNS sobre HTTPS (RFC 8484): ninguém no caminho vê quais sites você acessa. */
         private fun askDoh(url: String, query: ByteArray): ByteArray? = try {
             val c = URL(url).openConnection() as HttpURLConnection
-            c.connectTimeout = 2500
-            c.readTimeout = 2500
+            // Prazo curto: se o DoH falhar ainda sobra tempo pra tentar o DNS da rede.
+            c.connectTimeout = 1500
+            c.readTimeout = 1500
             c.requestMethod = "POST"
             c.doOutput = true
             c.setRequestProperty("Content-Type", "application/dns-message")
             c.setRequestProperty("Accept", "application/dns-message")
             c.setFixedLengthStreamingMode(query.size)
-            try {
-                c.outputStream.use { it.write(query) }
-                if (c.responseCode != 200) null
-                else c.inputStream.use { it.readBytes() }.takeIf { validReply(it, query) }
-            } finally { c.disconnect() }
+            c.outputStream.use { it.write(query) }
+            // Sem disconnect(): lendo e fechando o corpo, a conexão TLS volta pro pool e é reaproveitada.
+            if (c.responseCode != 200) {
+                try { c.errorStream?.use { it.readBytes() } } catch (_: Exception) {}
+                null
+            } else {
+                c.inputStream.use { it.readBytes() }.takeIf { validReply(it, query) }
+            }
         } catch (e: Exception) {
             Log.d(TAG, "doh: ${e.message}")
             null

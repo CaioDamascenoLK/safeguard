@@ -63,4 +63,21 @@ class DnsTest {
         assertEquals(0, u16At(r, 6))
         assertEquals(query.size, r.size)
     }
+
+    @Test fun oversizedReplyBecomesTruncatedAnswer() {
+        val query = dnsQuery(42, "big.example.com", 16)
+        val big = ByteArray(3000).also { query.copyInto(it); it[2] = 0x81.toByte() }
+        val r = Dns.fitReply(big, query, 1472)
+        assertEquals(42, u16At(r, 0))
+        assertEquals(0x8380, u16At(r, 2)) // resposta + TC
+        assertEquals(1, u16At(r, 4))
+        assertEquals(0, u16At(r, 6))
+        assertEquals(query.size, r.size)
+    }
+
+    @Test fun smallReplyIsUntouched() {
+        val query = dnsQuery(42, "a.com", 1)
+        val reply = ByteArray(100) { 7 }
+        assertEquals(reply.toList(), Dns.fitReply(reply, query, 1472).toList())
+    }
 }

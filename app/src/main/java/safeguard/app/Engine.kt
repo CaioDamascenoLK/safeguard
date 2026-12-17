@@ -105,10 +105,17 @@ object Engine {
     /** Reinicia a VPN (necessário quando a lista de apps excluídos ou o DNS muda). */
     fun restartVpn(ctx: Context) {
         if (!running) return
-        try {
-            ctx.startService(Intent(ctx, SafeguardVpnService::class.java).setAction(SafeguardVpnService.ACTION_RESTART))
-        } catch (_: Exception) {}
+        val app = ctx.applicationContext
+        // Espera 1 s: vários toques seguidos viram um reinício só.
+        main.removeCallbacks(restartTask)
+        restartTask = Runnable {
+            try {
+                app.startService(Intent(app, SafeguardVpnService::class.java).setAction(SafeguardVpnService.ACTION_RESTART))
+            } catch (_: Exception) {}
+        }
+        main.postDelayed(restartTask, 1000)
     }
+    private var restartTask = Runnable {}
 
     fun setRunning(value: Boolean) {
         running = value

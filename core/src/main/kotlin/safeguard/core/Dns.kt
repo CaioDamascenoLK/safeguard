@@ -57,4 +57,19 @@ object Dns {
         }
         return r
     }
+    /**
+     * Respostas maiores que [max] não cabem num pacote do túnel. Nesse caso devolve só a
+     * pergunta com o bit TC ("truncado"), que é o jeito padrão de dizer "não coube".
+     */
+    fun fitReply(reply: ByteArray, query: ByteArray, max: Int): ByteArray {
+        if (reply.size <= max) return reply
+        val q = parseQuestion(query) ?: return reply
+        val r = query.copyOf(q.questionEnd)
+        put16(r, 2, 0x8380)
+        put16(r, 4, 1)
+        put16(r, 6, 0)
+        put16(r, 8, 0)
+        put16(r, 10, 0)
+        return r
+    }
 }

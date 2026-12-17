@@ -285,13 +285,21 @@ class MainActivity : Activity() {
             adapter = logAdapter
             divider = ColorDrawable(0)
             dividerHeight = dp(8)
-            setOnItemClickListener { _, _, pos, _ -> showDomainActions(logAdapter.items[pos]) }
+            // A entrada vem da própria linha tocada, não da posição (a lista muda sozinha a cada segundo).
+            setOnItemClickListener { _, view, _, _ -> (view.tag as? LogEntry)?.let { showDomainActions(it) } }
+            setOnScrollListener(object : AbsListView.OnScrollListener {
+                override fun onScrollStateChanged(v: AbsListView, state: Int) { logScrolling = state != AbsListView.OnScrollListener.SCROLL_STATE_IDLE }
+                override fun onScroll(v: AbsListView, first: Int, visible: Int, total: Int) {}
+            })
         }
         page.addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
         return page
     }
 
+    private var logScrolling = false
+
     private fun refreshLog() {
+        if (logScrolling) return
         val all = Engine.log.recent()
         logAdapter.items = if (onlyBlocked.isChecked) all.filter { it.blocked } else all
         logAdapter.notifyDataSetChanged()
@@ -325,6 +333,7 @@ class MainActivity : Activity() {
         override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
             val e = items[position]
             val row = (convertView as? LinearLayout) ?: iconRow()
+            row.tag = e
             val app = Apps.forUid(this@MainActivity, e.uid)
             val icon = row.findViewWithTag<ImageView>("icon")
             if (app?.icon != null) {
